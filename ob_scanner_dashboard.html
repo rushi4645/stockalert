@@ -1,0 +1,1126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NSE F&O 5m Smart Money & Order Block Scanner (Port 8820)</title>
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131926;
+      --panel-2: #192234;
+      --border: #26324a;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --bull: #10b981;
+      --bull-bg: rgba(16, 185, 129, 0.14);
+      --bear: #ef4444;
+      --bear-bg: rgba(239, 68, 68, 0.14);
+      --accent: #3b82f6;
+      --warn: #f59e0b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 14px; }
+
+    .topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 16px; margin-bottom: 10px;
+    }
+    .title-group h1 { font-size: 1.12rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge-live {
+      font-size: 0.72rem; padding: 3px 8px; border-radius: 999px;
+      background: var(--bull-bg); color: var(--bull); border: 1px solid rgba(16,185,129,0.35);
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .badge-off { background: rgba(245, 158, 11, 0.15); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .subtitle { font-size: 0.78rem; color: var(--muted); margin-top: 3px; }
+
+    .replay-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; background: #101725; border: 1px solid #2d3d5c;
+      border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
+    }
+    .replay-left, .replay-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .replay-clock {
+      font-family: monospace; font-size: 0.92rem; font-weight: 700; color: var(--warn);
+      background: rgba(245,158,11,0.12); padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(245,158,11,0.3);
+    }
+    input[type="range"] { width: 175px; accent-color: var(--accent); cursor: pointer; }
+
+    .watchlist-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; background: #111827; border: 1px solid #2b3a55;
+      border-radius: 10px; padding: 9px 14px; margin-bottom: 12px;
+    }
+    .wl-left, .wl-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .wl-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(245, 158, 11, 0.14); color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 6px;
+      padding: 3px 8px; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+    }
+    .wl-chip:hover { background: rgba(245, 158, 11, 0.25); }
+    .wl-remove { color: #f87171; font-weight: 700; padding-left: 2px; }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    button, select {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 11px; border-radius: 8px; font-size: 0.81rem; cursor: pointer;
+    }
+    button:hover, select:hover { border-color: var(--accent); }
+    select { font-weight: 600; color: #93c5fd; }
+    button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+    button.replay-btn { background: rgba(245, 158, 11, 0.16); border-color: var(--warn); color: #fcd34d; font-weight: 600; }
+    button.sound-on { border-color: var(--bull); color: var(--bull); }
+
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; }
+    .kpi-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.3rem; font-weight: 700; margin-top: 3px; }
+    .kpi-sub { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
+
+    .main-grid { display: grid; grid-template-columns: 1.12fr 1.28fr; gap: 14px; }
+    @media (max-width: 1120px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .card-header {
+      padding: 11px 14px; border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .card-header h2 { font-size: 0.92rem; font-weight: 600; }
+
+    .header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .search-wrap { position: relative; display: flex; align-items: center; }
+    .search-input {
+      background: #0b0f17; color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 5px 24px 5px 10px; font-size: 0.79rem; width: 135px;
+      outline: none; transition: border-color 0.15s;
+    }
+    .search-input:focus { border-color: var(--accent); }
+    .search-clear {
+      position: absolute; right: 6px; background: none; border: none; color: var(--muted);
+      font-size: 0.95rem; padding: 0 3px; cursor: pointer; display: none;
+    }
+    .search-clear:hover { color: var(--text); border: none; }
+
+    .filter-pills, .layer-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+    .pill { padding: 4px 8px; font-size: 0.73rem; border-radius: 6px; }
+    .pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .pill.wl-active { background: rgba(245, 158, 11, 0.25); border-color: var(--warn); color: #fcd34d; }
+    .zoom-btn { padding: 4px 9px; font-size: 0.76rem; font-weight: 700; border-radius: 6px; }
+
+    .table-wrap { overflow-x: auto; max-height: 660px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.81rem; }
+    th {
+      text-align: left; padding: 9px 9px; color: var(--muted); font-weight: 600;
+      font-size: 0.71rem; text-transform: uppercase; background: var(--panel-2);
+      position: sticky; top: 0; z-index: 2;
+    }
+    td { padding: 9px 9px; border-bottom: 1px solid var(--border); }
+    tr { cursor: pointer; transition: background 0.15s; }
+    tr:hover, tr.selected { background: rgba(59, 130, 246, 0.14); }
+
+    .star-btn { background: none; border: none; font-size: 0.95rem; padding: 0 4px 0 0; cursor: pointer; color: #64748b; }
+    .star-btn.in-wl { color: #f59e0b; }
+
+    .tag { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; }
+    .tag-bull { background: var(--bull-bg); color: var(--bull); }
+    .tag-bear { background: var(--bear-bg); color: var(--bear); }
+    .tag-zones { background: rgba(59, 130, 246, 0.16); color: #93c5fd; font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
+    .tag-retest {
+      background: rgba(245, 158, 11, 0.18); color: var(--warn);
+      border: 1px solid rgba(245, 158, 11, 0.45); animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+    .inspector-body { padding: 12px 14px; }
+    .chart-card.expanded {
+      position: fixed; inset: 14px; z-index: 999; background: var(--panel);
+      border: 1px solid var(--accent); box-shadow: 0 25px 70px rgba(0,0,0,0.85);
+      display: flex; flex-direction: column;
+    }
+    .chart-card.expanded .inspector-body {
+      flex: 1; display: flex; flex-direction: column; overflow-y: auto;
+    }
+    .chart-card.expanded .tv-stage {
+      flex: 1; height: auto !important; min-height: 410px;
+    }
+
+    .tv-toolbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 8px; background: #0d131f; border: 1px solid var(--border); border-bottom: none;
+      border-radius: 10px 10px 0 0; padding: 7px 10px; font-size: 0.76rem;
+    }
+    .ohlc-bar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      background: #0a0f19; border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+      padding: 6px 10px; font-size: 0.76rem;
+    }
+    .ohlc-readout span { margin-right: 9px; font-family: monospace; }
+
+    .tv-stage {
+      position: relative; width: 100%; height: 345px;
+      background: #080c12; border: 1px solid var(--border); border-radius: 0 0 10px 10px;
+      overflow: hidden; margin-bottom: 10px;
+    }
+    #tvChartContainer { position: absolute; inset: 0; }
+    #smcOverlayCanvas {
+      position: absolute; inset: 0; pointer-events: none; z-index: 3;
+    }
+
+    .smc-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 8px; }
+    @media (max-width: 680px) { .smc-grid { grid-template-columns: 1fr; } }
+    .smc-box {
+      background: #0d131f; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-size: 0.75rem;
+    }
+    .smc-box-title {
+      color: var(--muted); font-weight: 700; font-size: 0.69rem; text-transform: uppercase;
+      margin-bottom: 5px; letter-spacing: 0.03em; display: flex; justify-content: space-between; align-items: center;
+    }
+    .zone-line { font-family: monospace; font-size: 0.74rem; padding: 2px 0; display: flex; justify-content: space-between; }
+
+    .ob-text-log {
+      background: #080c12; border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 9px; font-family: monospace; font-size: 0.73rem; color: #cbd5e1;
+      line-height: 1.5; max-height: 110px; overflow-y: auto; white-space: pre-wrap;
+    }
+
+    #toastBox { position: fixed; bottom: 18px; right: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
+    .toast {
+      background: #162033; border-left: 4px solid var(--warn); color: var(--text);
+      padding: 12px 14px; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.45);
+      font-size: 0.83rem; min-width: 270px;
+    }
+    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="title-group">
+      <h1>
+        NSE F&O 5-Min Same-Day Order Block Scanner
+        <span id="statusBadge" class="badge-live">Connecting...</span>
+      </h1>
+      <div class="subtitle">
+        Endpoint: http://localhost:8820 • Same-Day OBs & Chart • Alerts: Watchlist Stocks Only
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="soundBtn" class="sound-on" onclick="toggleSound()">🔔 Watchlist Alerts: ON</button>
+      <button onclick="switchToLive()">📡 Live Mode</button>
+      <button class="primary" onclick="fetchLiveOrderBlocks()">↻ Refresh (<span id="countdown">15</span>s)</button>
+    </div>
+  </div>
+
+  <div class="replay-bar">
+    <div class="replay-left">
+      <strong style="font-size:0.83rem; color:#fcd34d;">⏪ Same-Day Replay:</strong>
+      <select id="dateSelect" onchange="onDateChange()" title="Select NSE Trading Date">
+        <option value="">Latest Session</option>
+      </select>
+      <button class="replay-btn" onclick="startReplay()">▶ Load Session</button>
+      <button onclick="stepReplay(-1)">◀ -5m</button>
+      <button class="replay-btn" onclick="stepReplay(1)">Step +5m ▶</button>
+      <button id="autoPlayBtn" onclick="toggleAutoPlay()">⏯ Auto (2s)</button>
+    </div>
+    <div class="replay-right">
+      <input type="range" id="barSlider" min="0" max="75" value="74" oninput="jumpToBar(this.value)" />
+      <span class="replay-clock" id="replayClock">--:--:-- IST</span>
+    </div>
+  </div>
+
+  <!-- WATCHLIST & ALERT TARGET BAR -->
+  <div class="watchlist-bar">
+    <div class="wl-left">
+      <strong style="font-size:0.82rem; color:#fcd34d;">★ Alert Watchlist:</strong>
+      <input
+        type="text"
+        id="watchlistAddInput"
+        class="search-input"
+        style="width:145px;"
+        placeholder="e.g. SWIGGY, TRENT"
+        onkeydown="if(event.key==='Enter') addWatchlistStock()"
+      />
+      <button class="replay-btn" onclick="addWatchlistStock()">+ Add Stock</button>
+      <div class="wl-chips" id="watchlistChips">
+        <span style="color:var(--muted); font-size:0.76rem;">No stocks in watchlist yet — add stocks to enable alerts</span>
+      </div>
+    </div>
+    <div style="font-size:0.75rem; color:var(--muted);">
+      Alerts trigger <b>only</b> for ★ Watchlist stocks
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Same-Day 5m Order Blocks</div>
+      <div class="kpi-val" id="kpiTotal">0</div>
+      <div class="kpi-sub" id="kpiSplit">0 Bullish • 0 Bearish</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Watchlist Active OBs</div>
+      <div class="kpi-val" style="color: var(--warn);" id="kpiWlCount">0</div>
+      <div class="kpi-sub" id="kpiRetestSub">0 Retesting now</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">F&O Universe Scanned</div>
+      <div class="kpi-val" id="kpiScanned">0</div>
+      <div class="kpi-sub">Stocks filtered ≥ ₹100</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Selected Session Date</div>
+      <div class="kpi-val" id="kpiSessionDate">--</div>
+      <div class="kpi-sub" id="kpiModeNote">Live 15s polling</div>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <div class="card">
+      <div class="card-header">
+        <h2>Same-Day 5m Order Blocks</h2>
+        <div class="header-tools">
+          <div class="search-wrap">
+            <input
+              type="text"
+              id="stockSearchInput"
+              class="search-input"
+              placeholder="Search stock..."
+              oninput="onSearchInput()"
+              autocomplete="off"
+            />
+            <button id="clearSearchBtn" class="search-clear" onclick="clearSearch()" title="Clear search">×</button>
+          </div>
+          <div class="filter-pills">
+            <button class="pill active" onclick="setFilter('ALL', this)">All</button>
+            <button class="pill" id="pillWatchlist" onclick="setFilter('WATCHLIST', this)">★ Watchlist</button>
+            <button class="pill" onclick="setFilter('BULLISH', this)">Bullish</button>
+            <button class="pill" onclick="setFilter('BEARISH', this)">Bearish</button>
+            <button class="pill" onclick="setFilter('RETESTING', this)">Retesting</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Type</th>
+              <th>Same-Day OB (₹)</th>
+              <th>LTP (₹)</th>
+              <th>Dist %</th>
+              <th>OB Created</th>
+              <th>Break</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="obTableBody">
+            <tr><td colspan="8" class="empty-state">Click <b>▶ Load Session</b> above to load same-day Order Blocks & chart!</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card chart-card" id="chartCard">
+      <div class="card-header">
+        <h2 id="inspectorTitle">Same-Day 5m TradingView Chart</h2>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span id="inspectorType" class="tag tag-bull">SELECT A STOCK</span>
+          <button id="expandChartBtn" class="zoom-btn" onclick="toggleExpandChart()" title="Full Screen Chart">⛶ Expand</button>
+        </div>
+      </div>
+
+      <div class="inspector-body">
+        <div class="tv-toolbar">
+          <div class="layer-pills">
+            <button id="btnLayerOB" class="pill active" onclick="toggleLayer('ob')">Order block</button>
+            <button id="btnLayerFVG" class="pill active" onclick="toggleLayer('fvg')">Fair value gaps</button>
+            <button id="btnLayerVWAP" class="pill active" onclick="toggleLayer('vwap')">VWAP</button>
+          </div>
+          <div style="display:flex; align-items:center; gap:5px;">
+            <button class="zoom-btn" onclick="tvZoom(0.65)" title="Zoom In">＋ Zoom In</button>
+            <button class="zoom-btn" onclick="tvZoom(1.45)" title="Zoom Out">－ Zoom Out</button>
+            <button class="zoom-btn" onclick="tvFitLatest()" title="Fit Same Day">Fit Day</button>
+          </div>
+        </div>
+
+        <div class="ohlc-bar">
+          <div id="tvSymbolLabel" style="font-weight:700; color:#e6edf7;">-- • 5m NSE</div>
+          <div class="ohlc-readout" id="ohlcReadout">
+            <span>O: --</span><span>H: --</span><span>L: --</span><span>C: --</span>
+          </div>
+        </div>
+
+        <div class="tv-stage" id="tvStage">
+          <div id="tvChartContainer"></div>
+          <canvas id="smcOverlayCanvas"></canvas>
+        </div>
+
+        <div class="smc-grid">
+          <div class="smc-box">
+            <div class="smc-box-title">Same-Day Order Blocks (With Created Time)</div>
+            <div id="panelOBList"><span style="color:var(--muted);">--</span></div>
+          </div>
+          <div class="smc-box">
+            <div class="smc-box-title">Same-Day Fair Value Gaps & Liquidity</div>
+            <div id="panelFVGList"><span style="color:var(--muted);">--</span></div>
+          </div>
+        </div>
+
+        <div class="smc-box">
+          <div class="smc-box-title">
+            <span>Order Block Created Time Log (Text)</span>
+            <button class="zoom-btn" style="padding:2px 7px; font-size:0.7rem;" onclick="copyObTextLog()">📋 Copy Text</button>
+          </div>
+          <div class="ob-text-log" id="obTextLog">Select a stock to view its same-day Order Block created timestamps...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastBox"></div>
+
+  <script>
+    let allOBs = [];
+    let watchlist = [];
+    let currentFilter = 'ALL';
+    let searchQuery = '';
+    let selectedOB = null;
+    let soundEnabled = true;
+    let seenIds = new Set();
+    let initialLoadDone = false;
+    let secondsLeft = 15;
+
+    let mode = 'LIVE';
+    let selectedDate = '';
+    let replayStep = 74;
+    let replayTotalBars = 75;
+    let autoPlayTimer = null;
+
+    let currentCandles = [];
+    let showOB = true;
+    let showFVG = true;
+    let showVWAP = true;
+
+    let tvChart = null;
+    let candleSeries = null;
+    let volumeSeries = null;
+    let vwapSeries = null;
+    let timeToUnix = new Map();
+
+    // --- Watchlist Management ---
+    async function loadWatchlist() {
+      try {
+        const res = await fetch('/api/watchlist', { cache: 'no-store' });
+        const data = await res.json();
+        watchlist = data.watchlist || [];
+        renderWatchlistUI();
+      } catch (e) {}
+    }
+
+    async function addWatchlistStock(symOverride = null) {
+      const input = document.getElementById('watchlistAddInput');
+      const raw = symOverride || input.value;
+      const sym = raw.trim().toUpperCase().replace('.NS', '');
+      if (!sym) return;
+      if (!symOverride) input.value = '';
+      try {
+        const res = await fetch('/api/watchlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: sym })
+        });
+        const data = await res.json();
+        watchlist = data.watchlist || [];
+        renderWatchlistUI();
+        renderTable();
+      } catch (e) {}
+    }
+
+    async function removeWatchlistStock(sym) {
+      try {
+        const res = await fetch(`/api/watchlist?symbol=${encodeURIComponent(sym)}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        watchlist = data.watchlist || [];
+        renderWatchlistUI();
+        renderTable();
+      } catch (e) {}
+    }
+
+    function toggleWatchlistSymbol(sym, event) {
+      if (event) event.stopPropagation();
+      if (watchlist.includes(sym)) {
+        removeWatchlistStock(sym);
+      } else {
+        addWatchlistStock(sym);
+      }
+    }
+
+    function renderWatchlistUI() {
+      const box = document.getElementById('watchlistChips');
+      if (!watchlist.length) {
+        box.innerHTML = `<span style="color:var(--muted); font-size:0.76rem;">No stocks in watchlist yet — add stocks above to enable alerts</span>`;
+        return;
+      }
+      box.innerHTML = watchlist.map(sym => `
+        <span class="wl-chip" onclick="filterToSymbol('${sym}')" title="Click to search ${sym}">
+          ★ ${sym}
+          <span class="wl-remove" onclick="event.stopPropagation(); removeWatchlistStock('${sym}')" title="Remove">×</span>
+        </span>
+      `).join('');
+    }
+
+    function filterToSymbol(sym) {
+      const input = document.getElementById('stockSearchInput');
+      input.value = sym;
+      onSearchInput();
+    }
+
+    // --- TradingView Lightweight Chart Setup ---
+    function formatIstTime(unixSec, includeDate = false) {
+      const dt = new Date((unixSec + 19800) * 1000);
+      const hh = String(dt.getUTCHours()).padStart(2, '0');
+      const mm = String(dt.getUTCMinutes()).padStart(2, '0');
+      if (!includeDate) return `${hh}:${mm}`;
+      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      return `${dt.getUTCDate()} ${months[dt.getUTCMonth()]} ${hh}:${mm}`;
+    }
+
+    function initTradingViewChart() {
+      const container = document.getElementById('tvChartContainer');
+      if (tvChart || typeof LightweightCharts === 'undefined') return;
+
+      tvChart = LightweightCharts.createChart(container, {
+        width: container.clientWidth,
+        height: container.clientHeight,
+        layout: {
+          background: { type: 'solid', color: '#080c12' },
+          textColor: '#8b9bb4',
+          fontSize: 11,
+        },
+        grid: {
+          vertLines: { color: '#141d2e' },
+          horzLines: { color: '#141d2e' },
+        },
+        crosshair: {
+          mode: LightweightCharts.CrosshairMode.Normal,
+          vertLine: { color: '#475569', width: 1, style: 2, labelBackgroundColor: '#1e293b' },
+          horzLine: { color: '#475569', width: 1, style: 2, labelBackgroundColor: '#1e293b' },
+        },
+        rightPriceScale: {
+          borderColor: '#26324a',
+          scaleMargins: { top: 0.1, bottom: 0.18 },
+        },
+        timeScale: {
+          borderColor: '#26324a',
+          timeVisible: true,
+          secondsVisible: false,
+          rightOffset: 5,
+          barSpacing: 9,
+          tickMarkFormatter: (time) => formatIstTime(time, false),
+        },
+        localization: {
+          timeFormatter: (time) => formatIstTime(time, true),
+        },
+        handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+        handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      });
+
+      candleSeries = tvChart.addCandlestickSeries({
+        upColor: '#10b981',
+        downColor: '#ef4444',
+        borderUpColor: '#10b981',
+        borderDownColor: '#ef4444',
+        wickUpColor: '#10b981',
+        wickDownColor: '#ef4444',
+      });
+
+      volumeSeries = tvChart.addHistogramSeries({
+        priceFormat: { type: 'volume' },
+        priceScaleId: '',
+      });
+      volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+
+      vwapSeries = tvChart.addLineSeries({
+        color: '#60a5fa',
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: 'VWAP',
+      });
+
+      tvChart.subscribeCrosshairMove(param => {
+        if (!param || !param.time || !param.seriesData) {
+          if (currentCandles.length) updateOhlcHeader(currentCandles[currentCandles.length - 1]);
+          return;
+        }
+        const bar = param.seriesData.get(candleSeries);
+        const vw = param.seriesData.get(vwapSeries);
+        if (bar) {
+          updateOhlcHeader({
+            date: formatIstTime(param.time, true).slice(0, 6),
+            time: formatIstTime(param.time, false),
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+            vwap: vw ? vw.value : null,
+          });
+        }
+      });
+
+      tvChart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+        requestAnimationFrame(drawSmcOverlays);
+      });
+
+      const ro = new ResizeObserver(() => {
+        if (!tvChart) return;
+        tvChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+        requestAnimationFrame(drawSmcOverlays);
+      });
+      ro.observe(container);
+    }
+
+    function drawSmcOverlays() {
+      const canvas = document.getElementById('smcOverlayCanvas');
+      const container = document.getElementById('tvChartContainer');
+      const dpr = window.devicePixelRatio || 1;
+      const W = container.clientWidth;
+      const H = container.clientHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, W, H);
+
+      if (!tvChart || !candleSeries || !selectedOB || !currentCandles.length) return;
+
+      const rightAxisW = tvChart.priceScale('right').width() || 60;
+      const maxRightX = W - rightAxisW;
+      const timeScale = tvChart.timeScale();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, maxRightX, H - 26);
+      ctx.clip();
+
+      if (showFVG && selectedOB.fvgs) {
+        selectedOB.fvgs.forEach(f => {
+          const unix = timeToUnix.get(f.iso);
+          const x0 = unix !== undefined ? timeScale.timeToCoordinate(unix) : 0;
+          const startX = (x0 === null || x0 === undefined) ? 0 : Math.max(0, x0);
+          const yTop = candleSeries.priceToCoordinate(f.hi);
+          const yBot = candleSeries.priceToCoordinate(f.lo);
+          if (yTop === null || yBot === null) return;
+
+          const bullF = f.dir > 0;
+          ctx.fillStyle = bullF ? 'rgba(56, 189, 248, 0.12)' : 'rgba(244, 114, 182, 0.12)';
+          ctx.fillRect(startX, yTop, maxRightX - startX, Math.max(2, yBot - yTop));
+        });
+      }
+
+      if (showOB) {
+        const zones = (selectedOB.allZones && selectedOB.allZones.length)
+          ? selectedOB.allZones
+          : [selectedOB];
+
+        zones.forEach(z => {
+          const unix = timeToUnix.get(z.obTimestamp);
+          const x0 = unix !== undefined ? timeScale.timeToCoordinate(unix) : 0;
+          const startX = (x0 === null || x0 === undefined) ? 0 : Math.max(0, x0);
+          const yTop = candleSeries.priceToCoordinate(z.zoneHigh);
+          const yBot = candleSeries.priceToCoordinate(z.zoneLow);
+          if (yTop === null || yBot === null) return;
+
+          const bullZ = z.type === 'BULLISH';
+          const boxH = Math.max(3, yBot - yTop);
+
+          ctx.fillStyle = bullZ ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)';
+          ctx.fillRect(startX, yTop, maxRightX - startX, boxH);
+
+          ctx.strokeStyle = bullZ ? 'rgba(16, 185, 129, 0.85)' : 'rgba(239, 68, 68, 0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(startX, yTop, maxRightX - startX, boxH);
+
+          ctx.fillStyle = bullZ ? '#34d399' : '#f87171';
+          ctx.font = 'bold 11px monospace';
+          ctx.fillText(`Order Block ${z.zoneLow}-${z.zoneHigh} (${z.createdTime})`, startX + 5, yTop - 4);
+        });
+      }
+
+      ctx.restore();
+    }
+
+    function tvZoom(factor) {
+      if (!tvChart) return;
+      const ts = tvChart.timeScale();
+      const range = ts.getVisibleLogicalRange();
+      if (!range) return;
+      const center = (range.from + range.to) / 2;
+      const halfSpan = Math.max(8, ((range.to - range.from) * factor) / 2);
+      ts.setVisibleLogicalRange({ from: center - halfSpan, to: center + halfSpan });
+      requestAnimationFrame(drawSmcOverlays);
+    }
+
+    function tvFitLatest() {
+      if (!tvChart || !currentCandles.length) return;
+      tvChart.timeScale().fitContent();
+      tvChart.priceScale('right').applyOptions({ autoScale: true });
+      requestAnimationFrame(drawSmcOverlays);
+    }
+
+    function toggleExpandChart() {
+      const card = document.getElementById('chartCard');
+      const btn = document.getElementById('expandChartBtn');
+      const expanded = card.classList.toggle('expanded');
+      btn.textContent = expanded ? '✕ Close Fullscreen' : '⛶ Expand';
+      setTimeout(() => {
+        if (tvChart) {
+          const container = document.getElementById('tvChartContainer');
+          tvChart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+          drawSmcOverlays();
+        }
+      }, 60);
+    }
+
+    function toggleLayer(layer) {
+      if (layer === 'ob') {
+        showOB = !showOB;
+        document.getElementById('btnLayerOB').classList.toggle('active', showOB);
+      } else if (layer === 'fvg') {
+        showFVG = !showFVG;
+        document.getElementById('btnLayerFVG').classList.toggle('active', showFVG);
+      } else if (layer === 'vwap') {
+        showVWAP = !showVWAP;
+        document.getElementById('btnLayerVWAP').classList.toggle('active', showVWAP);
+        if (vwapSeries) vwapSeries.applyOptions({ visible: showVWAP });
+      }
+      drawSmcOverlays();
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      const btn = document.getElementById('soundBtn');
+      btn.textContent = soundEnabled ? '🔔 Watchlist Alerts: ON' : '🔕 Watchlist Alerts: OFF';
+      btn.classList.toggle('sound-on', soundEnabled);
+    }
+
+    function playAlertBeep(isBull) {
+      if (!soundEnabled) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(isBull ? 660 : 440, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(isBull ? 880 : 330, ctx.currentTime + 0.22);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.36);
+      } catch (e) {}
+    }
+
+    function showWatchlistToast(ob) {
+      const box = document.getElementById('toastBox');
+      const div = document.createElement('div');
+      const isBull = ob.type === 'BULLISH';
+      div.className = 'toast';
+      div.innerHTML = `
+        <strong>★ WATCHLIST ALERT: ${ob.symbol} (${isBull ? 'BULLISH' : 'BEARISH'})</strong><br/>
+        Zone: ₹${ob.zoneLow.toFixed(2)} – ₹${ob.zoneHigh.toFixed(2)} | LTP: ₹${ob.ltp.toFixed(2)}<br/>
+        <span style="color:#fcd34d; font-size:0.76rem;">OB Created @ ${ob.createdTime} IST (${ob.eventType} @ ${ob.formedTime})</span>
+      `;
+      box.prepend(div);
+      setTimeout(() => div.remove(), 6500);
+    }
+
+    function onSearchInput() {
+      const input = document.getElementById('stockSearchInput');
+      searchQuery = input.value.trim().toUpperCase();
+      document.getElementById('clearSearchBtn').style.display = searchQuery ? 'block' : 'none';
+      const matches = renderTable();
+      if (searchQuery && matches.length > 0 && (!selectedOB || !matches.some(m => m.symbol === selectedOB.symbol))) {
+        selectOB(matches[0]);
+      }
+    }
+
+    function clearSearch() {
+      const input = document.getElementById('stockSearchInput');
+      input.value = '';
+      searchQuery = '';
+      document.getElementById('clearSearchBtn').style.display = 'none';
+      renderTable();
+    }
+
+    async function fetchLiveOrderBlocks() {
+      if (mode !== 'LIVE') return;
+      secondsLeft = 15;
+      try {
+        const res = await fetch('/api/order-blocks', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+
+        const badge = document.getElementById('statusBadge');
+        badge.textContent = data.status || 'LIVE';
+        badge.className = 'badge-live' + ((data.status || '').includes('OFF') ? ' badge-off' : '');
+
+        document.getElementById('kpiScanned').textContent = data.scanned_count || 0;
+        document.getElementById('kpiModeNote').textContent = `Last scan ${data.last_scan_ist || '--:--:--'}`;
+
+        processIncomingOBs(data.active_obs || []);
+      } catch (err) {
+        const badge = document.getElementById('statusBadge');
+        badge.textContent = 'BACKEND OFFLINE';
+        badge.className = 'badge-live badge-off';
+      }
+    }
+
+    async function startReplay() {
+      mode = 'REPLAY';
+      seenIds.clear();
+      initialLoadDone = false;
+      document.getElementById('obTableBody').innerHTML =
+        `<tr><td colspan="8" class="empty-state">Loading same-day 5m F&O session...</td></tr>`;
+      await loadReplayBar(999); // Defaults to latest candle of the selected day
+    }
+
+    async function onDateChange() {
+      selectedDate = document.getElementById('dateSelect').value;
+      mode = 'REPLAY';
+      seenIds.clear();
+      initialLoadDone = false;
+      await loadReplayBar(999);
+    }
+
+    async function stepReplay(delta) {
+      if (mode !== 'REPLAY') {
+        await startReplay();
+        return;
+      }
+      replayStep = Math.max(0, Math.min(replayTotalBars - 1, replayStep + delta));
+      await loadReplayBar(replayStep);
+    }
+
+    async function jumpToBar(val) {
+      mode = 'REPLAY';
+      replayStep = parseInt(val, 10);
+      await loadReplayBar(replayStep);
+    }
+
+    async function loadReplayBar(step) {
+      try {
+        const dateParam = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
+        const res = await fetch(`/api/replay?step=${step}${dateParam}`, { cache: 'no-store' });
+        const data = await res.json();
+        if (data.error) {
+          alert(data.error);
+          return;
+        }
+
+        if (data.available_dates && data.available_dates.length > 0) {
+          const sel = document.getElementById('dateSelect');
+          if (sel.options.length <= 1) {
+            sel.innerHTML = data.available_dates
+              .map(d => `<option value="${d}">${d}</option>`)
+              .join('');
+          }
+          selectedDate = data.date;
+          sel.value = data.date;
+        }
+
+        replayStep = data.step;
+        replayTotalBars = data.total_bars;
+        const slider = document.getElementById('barSlider');
+        slider.max = replayTotalBars - 1;
+        slider.value = data.step;
+
+        const badge = document.getElementById('statusBadge');
+        badge.textContent = data.status;
+        badge.className = 'badge-live badge-off';
+
+        document.getElementById('replayClock').textContent = `${data.bar_time_ist} IST`;
+        document.getElementById('kpiScanned').textContent = data.scanned_count;
+        document.getElementById('kpiSessionDate').textContent = data.date;
+        document.getElementById('kpiModeNote').textContent = `Same-Day Bar ${data.step + 1}/${data.total_bars}`;
+
+        processIncomingOBs(data.active_obs || []);
+      } catch (err) {
+        const badge = document.getElementById('statusBadge');
+        badge.textContent = 'BACKEND OFFLINE';
+        badge.className = 'badge-live badge-off';
+      }
+    }
+
+    function toggleAutoPlay() {
+      const btn = document.getElementById('autoPlayBtn');
+      if (autoPlayTimer) {
+        clearInterval(autoPlayTimer);
+        autoPlayTimer = null;
+        btn.textContent = '⏯ Auto (2s)';
+      } else {
+        btn.textContent = '⏸ Pause';
+        autoPlayTimer = setInterval(async () => {
+          if (replayStep >= replayTotalBars - 1) {
+            toggleAutoPlay();
+            return;
+          }
+          await stepReplay(1);
+        }, 2000);
+      }
+    }
+
+    function switchToLive() {
+      if (autoPlayTimer) toggleAutoPlay();
+      mode = 'LIVE';
+      selectedDate = '';
+      seenIds.clear();
+      initialLoadDone = false;
+      fetchLiveOrderBlocks();
+    }
+
+    function processIncomingOBs(obs) {
+      allOBs = obs;
+
+      // Trigger sound + toast ONLY for stocks in user's Watchlist
+      obs.forEach(ob => {
+        if (!watchlist.includes(ob.symbol)) return;
+        const alertKey = `${ob.id}_${ob.status}`;
+        if (!seenIds.has(alertKey)) {
+          seenIds.add(alertKey);
+          if (initialLoadDone) {
+            playAlertBeep(ob.type === 'BULLISH');
+            showWatchlistToast(ob);
+          }
+        }
+      });
+      initialLoadDone = true;
+
+      const bullCount = obs.filter(x => x.type === 'BULLISH').length;
+      const bearCount = obs.filter(x => x.type === 'BEARISH').length;
+      const wlObs = obs.filter(x => watchlist.includes(x.symbol));
+      const retestCount = obs.filter(x => x.status === 'RETESTING').length;
+
+      document.getElementById('kpiTotal').textContent = obs.length;
+      document.getElementById('kpiSplit').textContent = `${bullCount} Bullish • ${bearCount} Bearish`;
+      document.getElementById('kpiWlCount').textContent = wlObs.length;
+      document.getElementById('kpiRetestSub').textContent = `${retestCount} total retesting`;
+      if (obs.length > 0 && obs[0].sessionDate) {
+        document.getElementById('kpiSessionDate').textContent = obs[0].sessionDate;
+      }
+
+      const visible = renderTable();
+
+      if (visible.length > 0) {
+        const current = (selectedOB && visible.find(x => x.symbol === selectedOB.symbol)) || visible[0];
+        selectOB(current);
+      }
+    }
+
+    function setFilter(filter, btn) {
+      currentFilter = filter;
+      document.querySelectorAll('.pill').forEach(p => {
+        if (!p.id.startsWith('btnLayer')) {
+          p.classList.remove('active');
+          p.classList.remove('wl-active');
+        }
+      });
+      btn.classList.add(filter === 'WATCHLIST' ? 'wl-active' : 'active');
+      renderTable();
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('obTableBody');
+      const filtered = allOBs.filter(ob => {
+        const inWl = watchlist.includes(ob.symbol);
+        const matchesTab =
+          currentFilter === 'ALL' ||
+          (currentFilter === 'WATCHLIST' && inWl) ||
+          (currentFilter === 'BULLISH' && ob.type === 'BULLISH') ||
+          (currentFilter === 'BEARISH' && ob.type === 'BEARISH') ||
+          (currentFilter === 'RETESTING' && ob.status === 'RETESTING');
+        const matchesSearch = !searchQuery || ob.symbol.toUpperCase().includes(searchQuery);
+        return matchesTab && matchesSearch;
+      });
+
+      if (filtered.length === 0) {
+        const msg = currentFilter === 'WATCHLIST'
+          ? `No same-day 5m Order Blocks active yet for your ★ Watchlist stocks.`
+          : searchQuery
+            ? `No same-day 5m Order Block found matching "<b>${searchQuery}</b>".`
+            : `No same-day 5m Order Blocks active at this candle. Click <b>Step +5m ▶</b> to advance.`;
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">${msg}</td></tr>`;
+        return filtered;
+      }
+
+      tbody.innerHTML = filtered.map(ob => {
+        const isBull = ob.type === 'BULLISH';
+        const isSel = selectedOB && ob.symbol === selectedOB.symbol;
+        const inWl = watchlist.includes(ob.symbol);
+        const zBadge = ob.zoneCount > 1 ? `<span class="tag-zones">${ob.zoneCount}</span>` : '';
+        return `
+          <tr class="${isSel ? 'selected' : ''}" onclick='selectOB(${JSON.stringify(ob)})'>
+            <td>
+              <button class="star-btn ${inWl ? 'in-wl' : ''}" onclick="toggleWatchlistSymbol('${ob.symbol}', event)" title="Toggle Watchlist Alert">
+                ${inWl ? '★' : '☆'}
+              </button>
+              <strong>${ob.symbol}</strong>${zBadge}
+            </td>
+            <td><span class="tag ${isBull ? 'tag-bull' : 'tag-bear'}">${ob.type}</span></td>
+            <td>₹${ob.zoneLow.toFixed(2)} – ₹${ob.zoneHigh.toFixed(2)}</td>
+            <td>₹${ob.ltp.toFixed(2)}</td>
+            <td>${ob.distancePct.toFixed(2)}%</td>
+            <td><strong>${ob.createdTime}</strong></td>
+            <td>${ob.eventType} ${ob.formedTime}</td>
+            <td>
+              ${ob.status === 'RETESTING'
+                ? '<span class="tag tag-retest">RETESTING</span>'
+                : '<span style="color:var(--muted);font-size:0.76rem;">Active</span>'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return filtered;
+    }
+
+    async function selectOB(ob) {
+      const isNewSymbol = !selectedOB || selectedOB.symbol !== ob.symbol;
+      selectedOB = ob;
+      renderTable();
+
+      initTradingViewChart();
+
+      const isBull = ob.type === 'BULLISH';
+      const targetDay = ob.sessionDate || selectedDate || '';
+      document.getElementById('inspectorTitle').textContent = `${ob.symbol} • Same-Day 5m Chart (${targetDay})`;
+      document.getElementById('tvSymbolLabel').textContent = `${ob.symbol} • 5m NSE (${targetDay})`;
+      const typeTag = document.getElementById('inspectorType');
+      typeTag.textContent = `${ob.type} (${ob.eventType})`;
+      typeTag.className = 'tag ' + (isBull ? 'tag-bull' : 'tag-bear');
+
+      // Same-Day Order Blocks with Created Time
+      const zones = (ob.allZones && ob.allZones.length) ? ob.allZones : [ob];
+      document.getElementById('panelOBList').innerHTML = zones.slice().reverse().map(z => {
+        const isB = z.type === 'BULLISH';
+        const col = isB ? '#10b981' : '#ef4444';
+        const st = z.tested ? 'tested' : 'untested';
+        return `<div class="zone-line" style="color:${col};">
+          <span>${isB ? 'Bull' : 'Bear'} ${z.zoneLow}–${z.zoneHigh}</span>
+          <span style="color:var(--muted);">OB @ <b>${z.createdTime}</b> • ${st}</span>
+        </div>`;
+      }).join('');
+
+      // Same-Day FVGs & Liquidity
+      const nearFVGs = (ob.nearestFvgs && ob.nearestFvgs.length) ? ob.nearestFvgs : [];
+      const liq = ob.liquidity || {};
+      const fvgHtml = nearFVGs.length
+        ? nearFVGs.map(f => {
+            const isB = f.dir > 0;
+            const col = isB ? '#38bdf8' : '#f472b6';
+            return `<div class="zone-line" style="color:${col};">
+              <span>${isB ? 'Bull' : 'Bear'} FVG ${f.lo}–${f.hi}</span>
+              <span style="color:var(--muted);">@ ${f.hm} • ${f.status}</span>
+            </div>`;
+          }).join('')
+        : `<div style="color:var(--muted); margin-bottom:4px;">No unfilled same-day FVGs</div>`;
+
+      document.getElementById('panelFVGList').innerHTML = fvgHtml + `
+        <div style="color:var(--muted); margin-top:4px; border-top:1px solid var(--border); padding-top:4px;">
+          PDH: <b>${liq.pdh ?? '--'}</b> • PDL: <b>${liq.pdl ?? '--'}</b> • VWAP: <b>${ob.vwap ?? '--'}</b>
+        </div>
+      `;
+
+      // Text log of each Order Block created time
+      const lines = zones.map((z, idx) =>
+        `${idx + 1}. [${targetDay}] ${z.symbol} ${z.type} OB | Zone: ₹${z.zoneLow.toFixed(2)}–₹${z.zoneHigh.toFixed(2)} | OB Created: ${z.createdTime} IST | ${z.eventType} Break: ${z.formedTime} IST | ${z.tested ? 'Tested' : 'Untested'}`
+      );
+      document.getElementById('obTextLog').textContent = lines.join('\n');
+
+      try {
+        const url = `/api/candles?symbol=${encodeURIComponent(ob.symbol)}&date=${encodeURIComponent(targetDay)}&cutoff=${encodeURIComponent(ob.cutoffTimestamp || '')}&ob_ts=${encodeURIComponent(ob.obTimestamp || '')}`;
+        const res = await fetch(url, { cache: 'no-store' });
+        const payload = await res.json();
+        currentCandles = payload.candles || [];
+
+        if (tvChart && candleSeries && currentCandles.length > 0) {
+          timeToUnix.clear();
+          const tvBars = [];
+          const tvVols = [];
+          const tvVwaps = [];
+
+          currentCandles.forEach(c => {
+            const unix = Math.floor(Date.parse(c.iso) / 1000);
+            timeToUnix.set(c.iso, unix);
+            tvBars.push({ time: unix, open: c.open, high: c.high, low: c.low, close: c.close });
+            tvVols.push({
+              time: unix,
+              value: c.volume,
+              color: c.close >= c.open ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)',
+            });
+            if (c.vwap !== null && c.vwap !== undefined) {
+              tvVwaps.push({ time: unix, value: c.vwap });
+            }
+          });
+
+          candleSeries.setData(tvBars);
+          volumeSeries.setData(tvVols);
+          vwapSeries.setData(tvVwaps);
+          vwapSeries.applyOptions({ visible: showVWAP });
+
+          const last = currentCandles[currentCandles.length - 1];
+          updateOhlcHeader(last);
+
+          if (isNewSymbol) {
+            tvFitLatest();
+          } else {
+            requestAnimationFrame(drawSmcOverlays);
+          }
+        }
+      } catch (e) {}
+    }
+
+    function copyObTextLog() {
+      const txt = document.getElementById('obTextLog').textContent;
+      navigator.clipboard.writeText(txt);
+    }
+
+    function updateOhlcHeader(c) {
+      const color = c.close >= c.open ? '#10b981' : '#ef4444';
+      const vwTxt = c.vwap ? ` <span style="color:#60a5fa;">VWAP:${Number(c.vwap).toFixed(2)}</span>` : '';
+      document.getElementById('ohlcReadout').innerHTML = `
+        <span style="color:#94a3b8">${c.date} ${c.time}</span>
+        <span>O:<b style="color:${color}">${Number(c.open).toFixed(2)}</b></span>
+        <span>H:<b style="color:${color}">${Number(c.high).toFixed(2)}</b></span>
+        <span>L:<b style="color:${color}">${Number(c.low).toFixed(2)}</b></span>
+        <span>C:<b style="color:${color}">${Number(c.close).toFixed(2)}</b></span>
+        ${vwTxt}
+      `;
+    }
+
+    setInterval(() => {
+      if (mode !== 'LIVE') return;
+      secondsLeft--;
+      if (secondsLeft <= 0) fetchLiveOrderBlocks();
+      document.getElementById('countdown').textContent = secondsLeft;
+    }, 1000);
+
+    loadWatchlist();
+    fetchLiveOrderBlocks();
+  </script>
+</body>
+</html>
