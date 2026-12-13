@@ -18,6 +18,7 @@ PORT = int(os.environ.get("PORT", 8820))
 MIN_PRICE = 100.0
 CACHE_FILE = "/tmp/replay_5m_cache.pkl"
 WATCHLIST_FILE = "/tmp/watchlist.json"
+WORKER_LOCK_FILE = "/tmp/ob_scanner_worker.lock"
 
 app = Flask(__name__)
 
@@ -38,7 +39,8 @@ replay_cache = {
     "error": None,
     "available_dates": [],
     "data_by_sym": {},
-    "live_data_by_sym": {}
+    "live_data_by_sym": {},
+    "step_memo": {}
 }
 
 FALLBACK_FNO = [
@@ -145,7 +147,7 @@ def compute_structure_events(df: pd.DataFrame, swing_n: int = 2) -> list[dict]:
     return events
 
 
-def compute_fvgs(df: pd.DataFrame, lookback: int = 300) -> list[dict]:
+def compute_fvgs(df: pd.DataFrame, lookback: int = 200) -> list[dict]:
     d = df.iloc[-lookback:]
     h, l = d["high"].values, d["low"].values
     out = []
@@ -168,7 +170,7 @@ def compute_fvgs(df: pd.DataFrame, lookback: int = 300) -> list[dict]:
     return out
 
 
-def compute_order_blocks(df: pd.DataFrame, events: list[dict], lookback: int = 300) -> list[dict]:
+def compute_order_blocks(df: pd.DataFrame, events: list[dict], lookback: int = 200) -> list[dict]:
     d = df.iloc[-lookback:]
     o, h, l, c = (d[k].values for k in ("open", "high", "low", "close"))
     idx = {t: i for i, t in enumerate(d.index)}
@@ -213,6 +215,9 @@ def compute_smc_read(df_lower: pd.DataFrame) -> dict | None:
     if len(df_lower) < 15:
         return None
     events = compute_structure_events(df_lower, swing_n=2)
+    if not events:
+        return None
+
     day = _day(df_lower.index)
     unique_days = sorted(set(day))
     active_day = day[-1]
@@ -220,10 +225,12 @@ def compute_smc_read(df_lower: pd.DataFrame) -> dict | None:
     prev = df_lower[np.asarray(day == unique_days[-2])] if len(unique_days) > 1 else None
     last = float(df_lower["close"].iloc[-1])
 
-    all_obs = [x for x in compute_order_blocks(df_lower, events, lookback=300) if not x["broken"]]
+    all_obs = [x for x in compute_order_blocks(df_lower, events, lookback=200) if not x["broken"]]
     obs = [x for x in all_obs if x["time"].tz_convert(IST).date() == active_day]
+    if not obs:
+        return None
 
-    all_fv = [x for x in compute_fvgs(df_lower, lookback=300) if not x["filled"]]
+    all_fv = [x for x in compute_fvgs(df_lower, lookback=200) if not x["filled"]]
     fv = [x for x in all_fv if x["time"].tz_convert(IST).date() == active_day]
 
     def near(zs):
@@ -362,7 +369,6 @@ def detect_5m_order_blocks_at_slice(clean_sym, closed):
 
 
 def sync_replay_cache_from_disk(force_refresh: bool = False) -> bool:
-    """Hydrate in-memory replay_cache from /tmp/replay_5m_cache.pkl inside the active Gunicorn worker."""
     if replay_cache["loaded"] and not force_refresh:
         return True
     if force_refresh or not os.path.exists(CACHE_FILE):
@@ -378,14 +384,15 @@ def sync_replay_cache_from_disk(force_refresh: bool = False) -> bool:
             replay_cache["error"] = None
             replay_cache["available_dates"] = saved["available_dates"]
             replay_cache["data_by_sym"] = saved["data_by_sym"]
-            print(f"[CACHE] Hydrated worker with {len(saved['data_by_sym'])} F&O stocks from {CACHE_FILE}", flush=True)
+            replay_cache["step_memo"].clear()
+            print(f"[CACHE] Hydrated worker with {len(saved['data_by_sym'])} F&O stocks", flush=True)
             return True
     except Exception as e:
         print(f"[WARN] Cache read failed ({e})", flush=True)
     return False
 
 
-def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size: int = 45) -> dict:
+def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size: int = 55) -> dict:
     data_map = {}
     total = len(symbols)
     total_batches = (total + batch_size - 1) // batch_size
@@ -420,15 +427,16 @@ def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size:
             else:
                 df = raw.dropna().copy()
 
-            if df.empty:
+            if df.empty or float(df["Close"].iloc[-1]) < MIN_PRICE:
                 continue
             if df.index.tz is None:
                 df.index = df.index.tz_localize("UTC").tz_convert(IST)
             else:
                 df.index = df.index.tz_convert(IST)
-            data_map[sym.replace(".NS", "")] = df
+            # Keep last 220 bars (~3 sessions) to slash memory & replay CPU time
+            data_map[sym.replace(".NS", "")] = df.iloc[-220:]
 
-        time.sleep(0.2)
+        time.sleep(0.15)
     return data_map
 
 
@@ -446,7 +454,7 @@ def prepare_replay_session(force_refresh: bool = False):
         today_str = datetime.now(IST).strftime("%Y-%m-%d")
         symbols = load_nse_fno_symbols()
         print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks...", flush=True)
-        data_map = download_in_safe_batches(symbols, period="5d", batch_size=45)
+        data_map = download_in_safe_batches(symbols, period="5d", batch_size=55)
 
         if not data_map:
             replay_cache["error"] = "Yahoo Finance rate-limited Render IP (0 stocks returned). Click Load Session to retry."
@@ -476,6 +484,7 @@ def prepare_replay_session(force_refresh: bool = False):
         replay_cache["loaded"] = True
         replay_cache["available_dates"] = sorted_dates
         replay_cache["data_by_sym"] = data_map
+        replay_cache["step_memo"].clear()
         print(f"[READY] Loaded {len(data_map)} F&O stocks across dates: {sorted_dates}", flush=True)
         return True
     except Exception as e:
@@ -506,7 +515,7 @@ def live_scanner_loop():
 
         all_obs = []
         live_map = {}
-        raw_map = download_in_safe_batches(symbols, period="5d", batch_size=45)
+        raw_map = download_in_safe_batches(symbols, period="5d", batch_size=55)
         for clean_sym, df in raw_map.items():
             trimmed = trim_incomplete_live_bar(df)
             if trimmed.empty:
@@ -525,16 +534,29 @@ def live_scanner_loop():
         time.sleep(300 - (int(time.time()) % 300) + 4)
 
 
-def start_background_workers():
+def start_background_workers_once():
+    """Ensure only ONE process (not both Gunicorn master and worker) downloads on boot."""
     global bg_started
     if bg_started:
         return
+    try:
+        # Avoid spawning duplicate downloads in Gunicorn master process
+        if "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower() and os.getppid() == 1:
+            return
+    except Exception:
+        pass
     bg_started = True
     threading.Thread(target=live_scanner_loop, daemon=True).start()
     threading.Thread(target=prepare_replay_session, daemon=True).start()
 
 
-start_background_workers()
+start_background_workers_once()
+
+
+@app.route("/api/health")
+def api_health():
+    """Instant <5ms health/keep-alive endpoint for cron-job.org."""
+    return jsonify({"ok": True, "replay_ready": replay_cache["loaded"]}), 200
 
 
 @app.route("/")
@@ -587,22 +609,26 @@ def api_replay():
     req_date = request.args.get("date")
     selected_date = req_date if req_date in avail_dates else avail_dates[0]
 
-    day_ts_set = set()
+    # Collect timestamps from first available stock on selected_date (O(1) instead of scanning 218 DFs)
+    timestamps = []
     for df in replay_cache["data_by_sym"].values():
         day_df = df[df.index.strftime("%Y-%m-%d") == selected_date]
-        for ts in day_df.index:
-            if dtime(9, 15) <= ts.time() <= dtime(15, 25):
-                day_ts_set.add(ts)
+        if len(day_df) >= 20:
+            timestamps = sorted(ts for ts in day_df.index if dtime(9, 15) <= ts.time() <= dtime(15, 25))
+            break
 
-    timestamps = sorted(day_ts_set)
     if not timestamps:
         return jsonify({"error": f"No intraday bars found for {selected_date}"}), 404
 
     total_bars = len(timestamps)
     step = int(request.args.get("step", total_bars - 1))
     step = max(0, min(step, total_bars - 1))
-    cutoff_ts = timestamps[step]
 
+    memo_key = (selected_date, step)
+    if memo_key in replay_cache["step_memo"]:
+        return jsonify(replay_cache["step_memo"][memo_key])
+
+    cutoff_ts = timestamps[step]
     obs_at_bar = []
     for clean_sym, df in replay_cache["data_by_sym"].items():
         sliced = df[df.index <= cutoff_ts]
@@ -610,7 +636,7 @@ def api_replay():
 
     obs_at_bar.sort(key=lambda x: (x["status"] != "RETESTING", x["distancePct"]))
 
-    return jsonify({
+    response_payload = {
         "status": f"REPLAY ({selected_date})",
         "date": selected_date,
         "available_dates": avail_dates,
@@ -619,7 +645,9 @@ def api_replay():
         "bar_time_ist": cutoff_ts.strftime("%H:%M:%S"),
         "scanned_count": len(replay_cache["data_by_sym"]),
         "active_obs": obs_at_bar
-    })
+    }
+    replay_cache["step_memo"][memo_key] = response_payload
+    return jsonify(response_payload)
 
 
 @app.route("/api/candles")
