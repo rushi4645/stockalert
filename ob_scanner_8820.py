@@ -10,7 +10,6 @@ import pandas as pd
 import yfinance as yf
 from flask import Flask, jsonify, request, send_file
 
-# Prevent SQLite database-is-locked errors across threads on Render's filesystem
 os.makedirs("/tmp/yf_tz_cache", exist_ok=True)
 yf.set_tz_cache_location("/tmp/yf_tz_cache")
 
@@ -35,6 +34,7 @@ bg_started = False
 replay_cache = {
     "loaded": False,
     "loading": False,
+    "progress": "Starting...",
     "error": None,
     "available_dates": [],
     "data_by_sym": {},
@@ -76,7 +76,6 @@ def save_watchlist(symbols: list[str]) -> list[str]:
 
 
 def load_nse_fno_symbols():
-    """Load NSE F&O tickers from nse_fno_stocks.csv or fallback list."""
     csv_path = "nse_fno_stocks.csv"
     if os.path.exists(csv_path):
         df = pd.read_csv(csv_path)
@@ -103,7 +102,6 @@ def _hm(t):
 
 
 def trim_incomplete_live_bar(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop the last bar ONLY if its timestamp belongs to the currently forming 5m candle."""
     if df is None or df.empty:
         return df
     current_bar_start = pd.Timestamp(datetime.now(IST)).floor("5min")
@@ -363,22 +361,27 @@ def detect_5m_order_blocks_at_slice(clean_sym, closed):
     return [primary]
 
 
-def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size: int = 35) -> dict:
-    """Download 5m candles in rate-limit-safe batches without SQLite thread locking."""
+def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size: int = 45) -> dict:
     data_map = {}
-    for i in range(0, len(symbols), batch_size):
+    total = len(symbols)
+    total_batches = (total + batch_size - 1) // batch_size
+
+    for b_idx, i in enumerate(range(0, total, batch_size), start=1):
         batch = symbols[i:i + batch_size]
+        replay_cache["progress"] = f"Downloading batch {b_idx}/{total_batches} ({min(i + batch_size, total)}/{total} stocks)..."
+        print(f"[BATCH {b_idx}/{total_batches}] {replay_cache['progress']}", flush=True)
+
         try:
             raw = yf.download(
                 tickers=batch,
                 period=period,
                 interval="5m",
                 group_by="ticker",
-                threads=False,
+                threads=2,
                 progress=False
             )
         except Exception as e:
-            print(f"[WARN] Batch {i // batch_size + 1} failed: {e}")
+            print(f"[WARN] Batch {b_idx} failed: {e}", flush=True)
             continue
 
         if raw is None or raw.empty:
@@ -401,12 +404,11 @@ def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size:
                 df.index = df.index.tz_convert(IST)
             data_map[sym.replace(".NS", "")] = df
 
-        time.sleep(0.35)
+        time.sleep(0.2)
     return data_map
 
 
 def prepare_replay_session(force_refresh: bool = False):
-    """Rate-limit-safe download + disk cache for Render 512MB instances."""
     with replay_lock:
         if replay_cache["loaded"] and not force_refresh:
             return True
@@ -414,6 +416,7 @@ def prepare_replay_session(force_refresh: bool = False):
             return False
         replay_cache["loading"] = True
         replay_cache["error"] = None
+        replay_cache["progress"] = "Initializing NSE F&O universe..."
 
     try:
         today_str = datetime.now(IST).strftime("%Y-%m-%d")
@@ -426,14 +429,14 @@ def prepare_replay_session(force_refresh: bool = False):
                     replay_cache["loaded"] = True
                     replay_cache["available_dates"] = saved["available_dates"]
                     replay_cache["data_by_sym"] = saved["data_by_sym"]
-                    print(f"[CACHE] Loaded {len(saved['data_by_sym'])} F&O stocks from {CACHE_FILE}")
+                    print(f"[CACHE] Loaded {len(saved['data_by_sym'])} F&O stocks from {CACHE_FILE}", flush=True)
                     return True
             except Exception as e:
-                print(f"[WARN] Cache read failed ({e}), downloading fresh...")
+                print(f"[WARN] Cache read failed ({e}), downloading fresh...", flush=True)
 
         symbols = load_nse_fno_symbols()
-        print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks in safe batches...")
-        data_map = download_in_safe_batches(symbols, period="5d", batch_size=35)
+        print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks...", flush=True)
+        data_map = download_in_safe_batches(symbols, period="5d", batch_size=45)
 
         if not data_map:
             replay_cache["error"] = "Yahoo Finance rate-limited Render IP (0 stocks returned). Click Load Session to retry."
@@ -451,7 +454,7 @@ def prepare_replay_session(force_refresh: bool = False):
         replay_cache["loaded"] = True
         replay_cache["available_dates"] = sorted_dates
         replay_cache["data_by_sym"] = data_map
-        print(f"[READY] Loaded {len(data_map)} F&O stocks across dates: {sorted_dates}")
+        print(f"[READY] Loaded {len(data_map)} F&O stocks across dates: {sorted_dates}", flush=True)
 
         try:
             with open(CACHE_FILE, "wb") as f:
@@ -461,12 +464,12 @@ def prepare_replay_session(force_refresh: bool = False):
                     "data_by_sym": data_map
                 }, f)
         except Exception as e:
-            print(f"[WARN] Could not save cache: {e}")
+            print(f"[WARN] Could not save cache: {e}", flush=True)
 
         return True
     except Exception as e:
         replay_cache["error"] = str(e)
-        print(f"[ERROR] prepare_replay_session failed: {e}")
+        print(f"[ERROR] prepare_replay_session failed: {e}", flush=True)
         return False
     finally:
         replay_cache["loading"] = False
@@ -492,7 +495,7 @@ def live_scanner_loop():
 
         all_obs = []
         live_map = {}
-        raw_map = download_in_safe_batches(symbols, period="5d", batch_size=35)
+        raw_map = download_in_safe_batches(symbols, period="5d", batch_size=45)
         for clean_sym, df in raw_map.items():
             trimmed = trim_incomplete_live_bar(df)
             if trimmed.empty:
@@ -520,7 +523,6 @@ def start_background_workers():
     threading.Thread(target=prepare_replay_session, daemon=True).start()
 
 
-# Start background threads at module import so Gunicorn on Render runs them automatically
 start_background_workers()
 
 
@@ -564,7 +566,7 @@ def api_replay():
             threading.Thread(target=prepare_replay_session, args=(force,), daemon=True).start()
         return jsonify({
             "loading": True,
-            "message": "Fetching 5m NSE F&O data in safe batches (~15s)..."
+            "message": replay_cache["progress"]
         }), 202
 
     avail_dates = replay_cache["available_dates"]
@@ -675,5 +677,5 @@ def api_candles():
 
 
 if __name__ == "__main__":
-    print(f"5m OB Scanner & Replay Server running at http://0.0.0.0:{PORT}")
+    print(f"5m OB Scanner & Replay Server running at http://0.0.0.0:{PORT}", flush=True)
     app.run(host="0.0.0.0", port=PORT, debug=False)
