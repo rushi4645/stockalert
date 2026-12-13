@@ -2,389 +2,609 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NSE F&O 5m Smart Money & Order Block Scanner</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>NSE F&O 5m Institutional Order Block Terminal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
-      --bg: #0b0f17;
-      --panel: #131926;
-      --panel-2: #192234;
-      --border: #26324a;
-      --text: #e6edf7;
-      --muted: #8b9bb4;
+      --bg-base: #060911;
+      --bg-surface: #0c1220;
+      --bg-elevated: #11192c;
+      --bg-glass: rgba(15, 23, 42, 0.72);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.26);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
       --bull: #10b981;
-      --bull-bg: rgba(16, 185, 129, 0.14);
-      --bear: #ef4444;
-      --bear-bg: rgba(239, 68, 68, 0.14);
-      --accent: #3b82f6;
-      --warn: #f59e0b;
+      --bull-glow: rgba(16, 185, 129, 0.16);
+      --bear: #f43f5e;
+      --bear-glow: rgba(244, 63, 94, 0.16);
+      --accent: #38bdf8;
+      --accent-deep: #0284c7;
+      --gold: #f59e0b;
+      --gold-glow: rgba(245, 158, 11, 0.16);
+      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 14px; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
 
-    .topbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; background: var(--panel); border: 1px solid var(--border);
-      border-radius: 12px; padding: 12px 16px; margin-bottom: 10px;
+    body {
+      background:
+        radial-gradient(circle at 12% -10%, rgba(56, 189, 248, 0.08), transparent 42%),
+        radial-gradient(circle at 88% 0%, rgba(16, 185, 129, 0.06), transparent 38%),
+        var(--bg-base);
+      color: var(--text-primary);
+      padding: 14px 16px 28px;
+      min-height: 100vh;
     }
-    .title-group h1 { font-size: 1.12rem; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    .badge-live {
-      font-size: 0.72rem; padding: 3px 8px; border-radius: 999px;
-      background: var(--bull-bg); color: var(--bull); border: 1px solid rgba(16,185,129,0.35);
-      text-transform: uppercase; letter-spacing: 0.04em;
-    }
-    .badge-off { background: rgba(245, 158, 11, 0.15); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.35); }
-    .subtitle { font-size: 0.78rem; color: var(--muted); margin-top: 3px; }
 
-    .replay-bar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; background: #101725; border: 1px solid #2d3d5c;
-      border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
     }
-    .replay-left, .replay-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .replay-clock {
-      font-family: monospace; font-size: 0.92rem; font-weight: 700; color: var(--warn);
-      background: rgba(245,158,11,0.12); padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(245,158,11,0.3);
-    }
-    input[type="range"] { width: 175px; accent-color: var(--accent); cursor: pointer; }
 
-    .watchlist-bar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; background: #111827; border: 1px solid #2b3a55;
-      border-radius: 10px; padding: 9px 14px; margin-bottom: 12px;
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+
+    /* Top Command Header */
+    .command-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 18px;
+      margin-bottom: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
     }
-    .wl-left, .wl-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+
+    .brand-block { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.2));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: grid; place-items: center; font-weight: 800; color: var(--accent);
+      font-size: 0.95rem; letter-spacing: -0.04em;
+    }
+    .brand-title {
+      font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    }
+    .brand-sub { font-size: 0.76rem; color: var(--text-secondary); margin-top: 2px; }
+
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600;
+      padding: 4px 10px; border-radius: 999px;
+      background: var(--bull-glow); color: var(--bull);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      letter-spacing: 0.03em;
+    }
+    .status-pill::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%;
+      background: currentColor; box-shadow: 0 0 8px currentColor;
+    }
+    .status-pill.replay {
+      background: var(--gold-glow); color: #fbbf24;
+      border-color: rgba(245, 158, 11, 0.38);
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: var(--bg-elevated); color: var(--text-primary);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 7px 12px; font-size: 0.79rem; font-weight: 600;
+      cursor: pointer; transition: all 0.16s ease;
+    }
+    .btn:hover { border-color: var(--border-strong); background: #17223b; transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #0284c7);
+      border-color: rgba(56, 189, 248, 0.5); color: #fff;
+      box-shadow: 0 4px 14px rgba(2, 132, 199, 0.3);
+    }
+    .btn-primary:hover { background: linear-gradient(135deg, #38bdf8, #0ea5e9); }
+
+    .btn-gold {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.42);
+      color: #fcd34d;
+    }
+    .btn-gold:hover { background: rgba(245, 158, 11, 0.24); border-color: var(--gold); }
+
+    .btn-sound-on { border-color: rgba(16, 185, 129, 0.45); color: #34d399; background: rgba(16, 185, 129, 0.08); }
+
+    .select-styled, .input-styled {
+      background: #080d18; color: var(--text-primary);
+      border: 1px solid var(--border); border-radius: 9px;
+      padding: 7px 11px; font-size: 0.79rem; font-weight: 500;
+      outline: none; transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .select-styled:focus, .input-styled:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
+    }
+
+    /* Unified Control Deck (Replay + Watchlist) */
+    .deck-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 1120px) { .deck-grid { grid-template-columns: 1fr; } }
+
+    .deck-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .deck-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .deck-label {
+      font-size: 0.72rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: var(--text-secondary);
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+
+    .time-badge {
+      font-family: var(--font-mono); font-size: 0.84rem; font-weight: 700;
+      color: #fbbf24; background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      padding: 5px 10px; border-radius: 8px;
+    }
+    input[type="range"] { width: 150px; accent-color: var(--accent); cursor: pointer; }
+
+    .wl-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .wl-chip {
       display: inline-flex; align-items: center; gap: 6px;
-      background: rgba(245, 158, 11, 0.14); color: #fcd34d;
-      border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 6px;
-      padding: 3px 8px; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+      background: rgba(245, 158, 11, 0.12); color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 7px; padding: 4px 9px;
+      font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600;
+      cursor: pointer; transition: all 0.15s;
     }
-    .wl-chip:hover { background: rgba(245, 158, 11, 0.25); }
-    .wl-remove { color: #f87171; font-weight: 700; padding-left: 2px; }
+    .wl-chip:hover { background: rgba(245, 158, 11, 0.24); border-color: var(--gold); }
+    .wl-x { color: #fb7185; font-weight: 700; margin-left: 2px; }
 
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    button, select {
-      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      padding: 6px 11px; border-radius: 8px; font-size: 0.81rem; cursor: pointer;
+    /* KPI Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 14px;
     }
-    button:hover, select:hover { border-color: var(--accent); }
-    select { font-weight: 600; color: #93c5fd; }
-    button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
-    button.replay-btn { background: rgba(245, 158, 11, 0.16); border-color: var(--warn); color: #fcd34d; font-weight: 600; }
-    button.sound-on { border-color: var(--bull); color: var(--bull); }
+    @media (max-width: 900px) { .kpi-strip { grid-template-columns: repeat(2, 1fr); } }
 
-    .kpi-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-      gap: 10px; margin-bottom: 14px;
+    .kpi-card {
+      background: linear-gradient(180deg, rgba(17, 25, 44, 0.9), rgba(12, 18, 32, 0.95));
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 16px;
+      position: relative;
+      overflow: hidden;
     }
-    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; }
-    .kpi-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .kpi-val { font-size: 1.3rem; font-weight: 700; margin-top: 3px; }
-    .kpi-sub { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
-
-    .main-grid { display: grid; grid-template-columns: 1.12fr 1.28fr; gap: 14px; }
-    @media (max-width: 1120px) { .main-grid { grid-template-columns: 1fr; } }
-
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-    .card-header {
-      padding: 11px 14px; border-bottom: 1px solid var(--border);
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+    .kpi-card::after {
+      content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.45), transparent);
     }
-    .card-header h2 { font-size: 0.92rem; font-weight: 600; }
+    .kpi-card.gold::after { background: linear-gradient(90deg, transparent, rgba(245, 158, 11, 0.6), transparent); }
+    .kpi-title { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
+    .kpi-number { font-family: var(--font-mono); font-size: 1.48rem; font-weight: 700; margin: 4px 0 2px; letter-spacing: -0.02em; }
+    .kpi-meta { font-size: 0.74rem; color: var(--text-muted); }
 
-    .header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .search-wrap { position: relative; display: flex; align-items: center; }
-    .search-input {
-      background: #0b0f17; color: var(--text); border: 1px solid var(--border);
-      border-radius: 7px; padding: 5px 24px 5px 10px; font-size: 0.79rem; width: 135px;
-      outline: none; transition: border-color 0.15s;
+    /* Main Workspace Split */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.08fr 1.32fr;
+      gap: 14px;
+      align-items: start;
     }
-    .search-input:focus { border-color: var(--accent); }
-    .search-clear {
-      position: absolute; right: 6px; background: none; border: none; color: var(--muted);
-      font-size: 0.95rem; padding: 0 3px; cursor: pointer; display: none;
+    @media (max-width: 1160px) { .workspace { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
     }
-    .search-clear:hover { color: var(--text); border: none; }
 
-    .filter-pills, .layer-pills { display: flex; gap: 5px; flex-wrap: wrap; }
-    .pill { padding: 4px 8px; font-size: 0.73rem; border-radius: 6px; }
-    .pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .pill.wl-active { background: rgba(245, 158, 11, 0.25); border-color: var(--warn); color: #fcd34d; }
-    .zoom-btn { padding: 4px 9px; font-size: 0.76rem; font-weight: 700; border-radius: 6px; }
-
-    .table-wrap { overflow-x: auto; max-height: 660px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.81rem; }
-    th {
-      text-align: left; padding: 9px 9px; color: var(--muted); font-weight: 600;
-      font-size: 0.71rem; text-transform: uppercase; background: var(--panel-2);
-      position: sticky; top: 0; z-index: 2;
+    .panel-head {
+      padding: 12px 16px;
+      background: rgba(17, 25, 44, 0.65);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
     }
-    td { padding: 9px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    tr { cursor: pointer; transition: background 0.15s; }
-    tr:hover, tr.selected { background: rgba(59, 130, 246, 0.14); }
+    .panel-title { font-size: 0.9rem; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
 
-    .star-btn { background: none; border: none; font-size: 0.95rem; padding: 0 4px 0 0; cursor: pointer; color: #64748b; }
-    .star-btn.in-wl { color: #f59e0b; }
-
-    .tag { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; }
-    .tag-bull { background: var(--bull-bg); color: var(--bull); }
-    .tag-bear { background: var(--bear-bg); color: var(--bear); }
-    .tag-zones { background: rgba(59, 130, 246, 0.16); color: #93c5fd; font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; margin-left: 4px; }
-    .tag-retest {
-      background: rgba(245, 158, 11, 0.18); color: var(--warn);
-      border: 1px solid rgba(245, 158, 11, 0.45); animation: pulse 1.6s infinite;
+    /* Segmented Filter Tabs */
+    .seg-tabs {
+      display: inline-flex;
+      background: #070b14;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 2px;
+      flex-wrap: wrap;
     }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+    .seg-btn {
+      background: transparent; border: none; color: var(--text-secondary);
+      padding: 5px 9px; border-radius: 6px; font-size: 0.73rem; font-weight: 600;
+      cursor: pointer; transition: all 0.14s;
+    }
+    .seg-btn:hover { color: var(--text-primary); }
+    .seg-btn.active { background: var(--bg-elevated); color: var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+    .seg-btn.wl-active { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
 
-    .inspector-body { padding: 12px 14px; }
-    .chart-card.expanded {
-      position: fixed; inset: 10px; z-index: 999; background: var(--panel);
-      border: 1px solid var(--accent); box-shadow: 0 25px 70px rgba(0,0,0,0.85);
+    .search-box { position: relative; display: flex; align-items: center; }
+    .search-box input { width: 140px; padding-right: 24px; }
+    .search-x {
+      position: absolute; right: 7px; background: none; border: none;
+      color: var(--text-muted); font-size: 1rem; cursor: pointer; display: none;
+    }
+
+    /* Scanner Table */
+    .table-scroll { overflow-x: auto; max-height: 700px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    thead th {
+      position: sticky; top: 0; z-index: 3;
+      background: #0e1526; color: var(--text-secondary);
+      font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+      padding: 10px 10px; text-align: left; border-bottom: 1px solid var(--border);
+    }
+    tbody tr {
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      cursor: pointer; transition: background 0.12s;
+    }
+    tbody tr:hover { background: rgba(56, 189, 248, 0.07); }
+    tbody tr.selected {
+      background: linear-gradient(90deg, rgba(56, 189, 248, 0.16), rgba(56, 189, 248, 0.04));
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    td { padding: 10px 10px; white-space: nowrap; }
+
+    .star-toggle {
+      background: none; border: none; font-size: 0.95rem;
+      color: var(--text-muted); cursor: pointer; padding-right: 5px;
+    }
+    .star-toggle.active { color: var(--gold); text-shadow: 0 0 10px rgba(245, 158, 11, 0.5); }
+
+    .sym-name { font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
+    .zone-count {
+      font-family: var(--font-mono); font-size: 0.66rem; font-weight: 700;
+      background: rgba(56, 189, 248, 0.15); color: #7dd3fc;
+      padding: 1px 6px; border-radius: 99px; margin-left: 5px;
+    }
+
+    .dir-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-family: var(--font-mono); font-size: 0.69rem; font-weight: 700;
+      padding: 3px 8px; border-radius: 6px;
+    }
+    .dir-bull { background: var(--bull-glow); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+    .dir-bear { background: var(--bear-glow); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.3); }
+
+    .retest-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-family: var(--font-mono); font-size: 0.68rem; font-weight: 700;
+      padding: 3px 8px; border-radius: 6px;
+      background: rgba(245, 158, 11, 0.16); color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      animation: glowPulse 1.8s infinite;
+    }
+    @keyframes glowPulse {
+      0%, 100% { box-shadow: 0 0 0 rgba(245, 158, 11, 0); }
+      50% { box-shadow: 0 0 10px rgba(245, 158, 11, 0.35); }
+    }
+
+    .dist-bar-wrap { display: flex; align-items: center; gap: 6px; }
+    .dist-track { width: 34px; height: 4px; background: rgba(148, 163, 184, 0.16); border-radius: 99px; overflow: hidden; }
+    .dist-fill { height: 100%; border-radius: 99px; }
+
+    /* Chart Inspector */
+    .chart-panel.fullscreen {
+      position: fixed; inset: 12px; z-index: 999;
       display: flex; flex-direction: column;
+      box-shadow: 0 25px 80px rgba(0, 0, 0, 0.9);
+      border-color: var(--accent);
     }
-    .chart-card.expanded .inspector-body {
-      flex: 1; display: flex; flex-direction: column; overflow-y: auto;
-    }
-    .chart-card.expanded .tv-stage {
-      flex: 1; height: auto !important; min-height: 360px;
+    .chart-panel.fullscreen .chart-body { flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
+    .chart-panel.fullscreen .tv-canvas-box { flex: 1; height: auto !important; min-height: 380px; }
+
+    .chart-body { padding: 12px 14px; }
+
+    .chart-controls {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      background: #090e1a; border: 1px solid var(--border); border-bottom: none;
+      border-radius: 10px 10px 0 0; padding: 8px 12px;
     }
 
-    .tv-toolbar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 8px; background: #0d131f; border: 1px solid var(--border); border-bottom: none;
-      border-radius: 10px 10px 0 0; padding: 7px 10px; font-size: 0.76rem;
+    .ohlc-strip {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      background: #070b14; border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+      padding: 6px 12px; font-size: 0.75rem;
     }
-    .ohlc-bar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      background: #0a0f19; border-left: 1px solid var(--border); border-right: 1px solid var(--border);
-      padding: 6px 10px; font-size: 0.76rem;
-    }
-    .ohlc-readout span { margin-right: 9px; font-family: monospace; }
+    .ohlc-values span { font-family: var(--font-mono); margin-right: 10px; }
 
-    .tv-stage {
-      position: relative; width: 100%; height: 345px;
-      background: #080c12; border: 1px solid var(--border); border-radius: 0 0 10px 10px;
-      overflow: hidden; margin-bottom: 10px;
+    .tv-canvas-box {
+      position: relative; width: 100%; height: 370px;
+      background: #060911; border: 1px solid var(--border);
+      border-radius: 0 0 10px 10px; overflow: hidden; margin-bottom: 12px;
     }
     #tvChartContainer { position: absolute; inset: 0; }
-    #smcOverlayCanvas {
-      position: absolute; inset: 0; pointer-events: none; z-index: 3;
+    #smcOverlayCanvas { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+
+    /* Telemetry Cards Below Chart */
+    .telemetry-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 10px;
+    }
+    @media (max-width: 680px) { .telemetry-grid { grid-template-columns: 1fr; } }
+
+    .tele-card {
+      background: #090e1a; border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .tele-head {
+      font-size: 0.68rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: var(--text-secondary);
+      margin-bottom: 7px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .tele-row {
+      font-family: var(--font-mono); font-size: 0.74rem;
+      padding: 3px 0; display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.08);
+    }
+    .tele-row:last-child { border-bottom: none; }
+
+    .liq-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--border); }
+    .liq-tag {
+      font-family: var(--font-mono); font-size: 0.69rem;
+      background: rgba(148, 163, 184, 0.08); border: 1px solid var(--border);
+      padding: 2px 7px; border-radius: 5px; color: var(--text-secondary);
     }
 
-    .smc-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 8px; }
-    @media (max-width: 680px) { .smc-grid { grid-template-columns: 1fr; } }
-    .smc-box {
-      background: #0d131f; border: 1px solid var(--border); border-radius: 8px;
-      padding: 8px 10px; font-size: 0.75rem;
-    }
-    .smc-box-title {
-      color: var(--muted); font-weight: 700; font-size: 0.69rem; text-transform: uppercase;
-      margin-bottom: 5px; letter-spacing: 0.03em; display: flex; justify-content: space-between; align-items: center;
-    }
-    .zone-line { font-family: monospace; font-size: 0.74rem; padding: 2px 0; display: flex; justify-content: space-between; }
-
-    .ob-text-log {
-      background: #080c12; border: 1px solid var(--border); border-radius: 6px;
-      padding: 7px 9px; font-family: monospace; font-size: 0.73rem; color: #cbd5e1;
-      line-height: 1.5; max-height: 110px; overflow-y: auto; white-space: pre-wrap;
+    .log-box {
+      background: #060911; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; font-family: var(--font-mono); font-size: 0.72rem;
+      color: #cbd5e1; line-height: 1.55; max-height: 105px; overflow-y: auto; white-space: pre-wrap;
     }
 
-    #toastBox { position: fixed; bottom: 18px; right: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
+    /* Toasts */
+    #toastBox { position: fixed; bottom: 18px; right: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 1000; }
     .toast {
-      background: #162033; border-left: 4px solid var(--warn); color: var(--text);
-      padding: 12px 14px; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.45);
-      font-size: 0.83rem; min-width: 270px;
+      background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(10px);
+      border: 1px solid rgba(245, 158, 11, 0.45); border-left: 4px solid var(--gold);
+      color: var(--text-primary); padding: 12px 15px; border-radius: 10px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55); font-size: 0.81rem; min-width: 280px;
     }
-    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 0.85rem; white-space: normal; }
+
+    .empty-msg {
+      text-align: center; padding: 44px 18px; color: var(--text-secondary);
+      font-size: 0.84rem; white-space: normal; line-height: 1.5;
+    }
   </style>
 </head>
 <body>
 
-  <div class="topbar">
-    <div class="title-group">
-      <h1>
-        NSE F&O 5-Min Same-Day Order Block Scanner
-        <span id="statusBadge" class="badge-live">Connecting...</span>
-      </h1>
-      <div class="subtitle">
-        Same-Day OBs & Chart • Alerts: ★ Watchlist Stocks Only (Saved in Browser)
+  <!-- Top Command Header -->
+  <header class="command-bar">
+    <div class="brand-block">
+      <div class="brand-icon">OB</div>
+      <div>
+        <div class="brand-title">
+          NSE F&O Institutional 5m Scanner
+          <span id="statusBadge" class="status-pill">CONNECTING</span>
+        </div>
+        <div class="brand-sub">Same-Day Smart Money Order Blocks, FVGs & Intraday Replay • Watchlist-Gated Alerts</div>
       </div>
     </div>
 
-    <div class="controls">
-      <button id="soundBtn" class="sound-on" onclick="toggleSound()">🔔 Watchlist Alerts: ON</button>
-      <button onclick="switchToLive()">📡 Live Mode</button>
-      <button class="primary" onclick="fetchLiveOrderBlocks()">↻ Refresh (<span id="countdown">15</span>s)</button>
+    <div class="deck-group">
+      <button id="soundBtn" class="btn btn-sound-on" onclick="toggleSound()">🔔 Alerts: ON</button>
+      <button class="btn" onclick="switchToLive()">📡 Live Feed</button>
+      <button class="btn btn-primary" onclick="fetchLiveOrderBlocks()">↻ Sync (<span id="countdown" class="mono">15</span>s)</button>
     </div>
-  </div>
+  </header>
 
-  <div class="replay-bar">
-    <div class="replay-left">
-      <strong style="font-size:0.83rem; color:#fcd34d;">⏪ Same-Day Replay:</strong>
-      <select id="dateSelect" onchange="onDateChange()" title="Select NSE Trading Date">
-        <option value="">Latest Session</option>
-      </select>
-      <button class="replay-btn" onclick="startReplay()">▶ Load Session</button>
-      <button onclick="stepReplay(-1)">◀ -5m</button>
-      <button class="replay-btn" onclick="stepReplay(1)">Step +5m ▶</button>
-      <button id="autoPlayBtn" onclick="toggleAutoPlay()">⏯ Auto (2s)</button>
-    </div>
-    <div class="replay-right">
-      <input type="range" id="barSlider" min="0" max="75" value="74" oninput="jumpToBar(this.value)" />
-      <span class="replay-clock" id="replayClock">--:--:-- IST</span>
-    </div>
-  </div>
-
-  <div class="watchlist-bar">
-    <div class="wl-left">
-      <strong style="font-size:0.82rem; color:#fcd34d;">★ Alert Watchlist:</strong>
-      <input
-        type="text"
-        id="watchlistAddInput"
-        class="search-input"
-        style="width:145px;"
-        placeholder="e.g. SWIGGY, TRENT"
-        onkeydown="if(event.key==='Enter') addWatchlistStock()"
-      />
-      <button class="replay-btn" onclick="addWatchlistStock()">+ Add Stock</button>
-      <div class="wl-chips" id="watchlistChips">
-        <span style="color:var(--muted); font-size:0.76rem;">No stocks in watchlist yet — add stocks to enable alerts</span>
+  <!-- Unified Replay & Watchlist Deck -->
+  <section class="deck-grid">
+    <div class="deck-card">
+      <div class="deck-group">
+        <span class="deck-label">⏪ Session Replay</span>
+        <select id="dateSelect" class="select-styled mono" onchange="onDateChange()" title="Select NSE Session Date">
+          <option value="">Latest Session</option>
+        </select>
+        <button class="btn btn-gold" onclick="startReplay()">▶ Load Session</button>
+        <button class="btn mono" onclick="stepReplay(-1)">-5m</button>
+        <button class="btn btn-gold mono" onclick="stepReplay(1)">+5m ▶</button>
+        <button id="autoPlayBtn" class="btn" onclick="toggleAutoPlay()">⏯ Auto</button>
+      </div>
+      <div class="deck-group">
+        <input type="range" id="barSlider" min="0" max="75" value="74" oninput="jumpToBar(this.value)" />
+        <span class="time-badge" id="replayClock">--:--:-- IST</span>
       </div>
     </div>
-    <div style="font-size:0.75rem; color:var(--muted);">
-      Alerts trigger <b>only</b> for ★ Watchlist stocks
-    </div>
-  </div>
 
-  <div class="kpi-grid">
-    <div class="kpi">
-      <div class="kpi-label">Same-Day 5m Order Blocks</div>
-      <div class="kpi-val" id="kpiTotal">0</div>
-      <div class="kpi-sub" id="kpiSplit">0 Bullish • 0 Bearish</div>
+    <div class="deck-card">
+      <div class="deck-group" style="flex:1;">
+        <span class="deck-label" style="color:#fbbf24;">★ Watchlist</span>
+        <input
+          type="text"
+          id="watchlistAddInput"
+          class="input-styled mono"
+          style="width:138px;"
+          placeholder="SWIGGY, TRENT"
+          onkeydown="if(event.key==='Enter') addWatchlistStock()"
+        />
+        <button class="btn btn-gold" onclick="addWatchlistStock()">+ Add</button>
+        <div class="wl-chips" id="watchlistChips">
+          <span style="color:var(--text-muted); font-size:0.75rem;">Add symbols for priority alerts</span>
+        </div>
+      </div>
     </div>
-    <div class="kpi">
-      <div class="kpi-label">Watchlist Active OBs</div>
-      <div class="kpi-val" style="color: var(--warn);" id="kpiWlCount">0</div>
-      <div class="kpi-sub" id="kpiRetestSub">0 Retesting now</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">F&O Universe Scanned</div>
-      <div class="kpi-val" id="kpiScanned">0</div>
-      <div class="kpi-sub">Stocks filtered ≥ ₹100</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Selected Session Date</div>
-      <div class="kpi-val" id="kpiSessionDate">--</div>
-      <div class="kpi-sub" id="kpiModeNote">Live 15s polling</div>
-    </div>
-  </div>
+  </section>
 
-  <div class="main-grid">
-    <div class="card">
-      <div class="card-header">
-        <h2>Same-Day 5m Order Blocks</h2>
-        <div class="header-tools">
-          <div class="search-wrap">
+  <!-- KPI Summary Strip -->
+  <section class="kpi-strip">
+    <div class="kpi-card">
+      <div class="kpi-title">Active Same-Day OBs</div>
+      <div class="kpi-number" id="kpiTotal">0</div>
+      <div class="kpi-meta" id="kpiSplit">0 Bullish • 0 Bearish</div>
+    </div>
+    <div class="kpi-card gold">
+      <div class="kpi-title">Watchlist Setups</div>
+      <div class="kpi-number" style="color:#fbbf24;" id="kpiWlCount">0</div>
+      <div class="kpi-meta" id="kpiRetestSub">0 Retesting now</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-title">F&O Universe Scanned</div>
+      <div class="kpi-number" id="kpiScanned">0</div>
+      <div class="kpi-meta">Liquid F&O equities ≥ ₹100</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-title">Active Session</div>
+      <div class="kpi-number" style="font-size:1.25rem; padding-top:3px;" id="kpiSessionDate">--</div>
+      <div class="kpi-meta" id="kpiModeNote">Live 15s polling</div>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Scanner Table -->
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title">Same-Day 5m Order Blocks</div>
+        <div class="deck-group">
+          <div class="search-box">
             <input
               type="text"
               id="stockSearchInput"
-              class="search-input"
-              placeholder="Search stock..."
+              class="input-styled mono"
+              placeholder="Filter ticker..."
               oninput="onSearchInput()"
               autocomplete="off"
             />
-            <button id="clearSearchBtn" class="search-clear" onclick="clearSearch()" title="Clear search">×</button>
+            <button id="clearSearchBtn" class="search-x" onclick="clearSearch()" title="Clear">×</button>
           </div>
-          <div class="filter-pills">
-            <button class="pill active" onclick="setFilter('ALL', this)">All</button>
-            <button class="pill" id="pillWatchlist" onclick="setFilter('WATCHLIST', this)">★ Watchlist</button>
-            <button class="pill" onclick="setFilter('BULLISH', this)">Bullish</button>
-            <button class="pill" onclick="setFilter('BEARISH', this)">Bearish</button>
-            <button class="pill" onclick="setFilter('RETESTING', this)">Retesting</button>
+          <div class="seg-tabs">
+            <button class="seg-btn active" onclick="setFilter('ALL', this)">All</button>
+            <button class="seg-btn" id="pillWatchlist" onclick="setFilter('WATCHLIST', this)">★ Watchlist</button>
+            <button class="seg-btn" onclick="setFilter('BULLISH', this)">Bull</button>
+            <button class="seg-btn" onclick="setFilter('BEARISH', this)">Bear</button>
+            <button class="seg-btn" onclick="setFilter('RETESTING', this)">Retest</button>
           </div>
         </div>
       </div>
 
-      <div class="table-wrap">
+      <div class="table-scroll">
         <table>
           <thead>
             <tr>
-              <th>Symbol</th>
-              <th>Type</th>
-              <th>Same-Day OB (₹)</th>
+              <th>Ticker</th>
+              <th>Bias</th>
+              <th>OB Zone (₹)</th>
               <th>LTP (₹)</th>
-              <th>Dist %</th>
-              <th>OB Created</th>
-              <th>Break</th>
-              <th>Status</th>
+              <th>Proximity</th>
+              <th>OB Time</th>
+              <th>Trigger</th>
+              <th>State</th>
             </tr>
           </thead>
           <tbody id="obTableBody">
-            <tr><td colspan="8" class="empty-state">Click <b>▶ Load Session</b> above to load same-day Order Blocks & chart!</td></tr>
+            <tr><td colspan="8" class="empty-msg">Click <b>▶ Load Session</b> above to inspect same-day 5m institutional Order Blocks.</td></tr>
           </tbody>
         </table>
       </div>
     </div>
 
-    <div class="card chart-card" id="chartCard">
-      <div class="card-header">
-        <h2 id="inspectorTitle">Same-Day 5m TradingView Chart</h2>
-        <div style="display:flex; align-items:center; gap:6px;">
-          <span id="inspectorType" class="tag tag-bull">SELECT A STOCK</span>
-          <button id="expandChartBtn" class="zoom-btn" onclick="toggleExpandChart()" title="Full Screen Chart">⛶ Expand</button>
+    <!-- Right Interactive Chart & Telemetry -->
+    <div class="panel chart-panel" id="chartCard">
+      <div class="panel-head">
+        <div class="panel-title" id="inspectorTitle">5m Institutional Chart</div>
+        <div class="deck-group">
+          <span id="inspectorType" class="dir-badge dir-bull">SELECT TICKER</span>
+          <button id="expandChartBtn" class="btn" style="padding:5px 10px; font-size:0.74rem;" onclick="toggleExpandChart()">⛶ Fullscreen</button>
         </div>
       </div>
 
-      <div class="inspector-body">
-        <div class="tv-toolbar">
-          <div class="layer-pills">
-            <button id="btnLayerOB" class="pill active" onclick="toggleLayer('ob')">Order block</button>
-            <button id="btnLayerFVG" class="pill active" onclick="toggleLayer('fvg')">Fair value gaps</button>
-            <button id="btnLayerVWAP" class="pill active" onclick="toggleLayer('vwap')">VWAP</button>
+      <div class="chart-body">
+        <div class="chart-controls">
+          <div class="seg-tabs">
+            <button id="btnLayerOB" class="seg-btn active" onclick="toggleLayer('ob')">Order Blocks</button>
+            <button id="btnLayerFVG" class="seg-btn active" onclick="toggleLayer('fvg')">FVGs</button>
+            <button id="btnLayerVWAP" class="seg-btn active" onclick="toggleLayer('vwap')">VWAP</button>
           </div>
-          <div style="display:flex; align-items:center; gap:5px;">
-            <button class="zoom-btn" onclick="tvZoom(0.65)" title="Zoom In">＋ Zoom In</button>
-            <button class="zoom-btn" onclick="tvZoom(1.45)" title="Zoom Out">－ Zoom Out</button>
-            <button class="zoom-btn" onclick="tvFitLatest()" title="Fit Same Day">Fit Day</button>
-          </div>
-        </div>
-
-        <div class="ohlc-bar">
-          <div id="tvSymbolLabel" style="font-weight:700; color:#e6edf7;">-- • 5m NSE</div>
-          <div class="ohlc-readout" id="ohlcReadout">
-            <span>O: --</span><span>H: --</span><span>L: --</span><span>C: --</span>
+          <div class="deck-group">
+            <button class="btn mono" style="padding:4px 9px; font-size:0.74rem;" onclick="tvZoom(0.65)">＋</button>
+            <button class="btn mono" style="padding:4px 9px; font-size:0.74rem;" onclick="tvZoom(1.45)">－</button>
+            <button class="btn" style="padding:4px 10px; font-size:0.74rem;" onclick="tvFitLatest()">Fit Day</button>
           </div>
         </div>
 
-        <div class="tv-stage" id="tvStage">
+        <div class="ohlc-strip">
+          <div id="tvSymbolLabel" class="mono" style="font-weight:700; color:var(--text-primary);">-- • 5m NSE</div>
+          <div class="ohlc-values" id="ohlcReadout">
+            <span>O:--</span><span>H:--</span><span>L:--</span><span>C:--</span>
+          </div>
+        </div>
+
+        <div class="tv-canvas-box" id="tvStage">
           <div id="tvChartContainer"></div>
           <canvas id="smcOverlayCanvas"></canvas>
         </div>
 
-        <div class="smc-grid">
-          <div class="smc-box">
-            <div class="smc-box-title">Same-Day Order Blocks (With Created Time)</div>
-            <div id="panelOBList"><span style="color:var(--muted);">--</span></div>
+        <div class="telemetry-grid">
+          <div class="tele-card">
+            <div class="tele-head"><span>Active Order Block Zones</span><span>Created IST</span></div>
+            <div id="panelOBList"><span style="color:var(--text-muted); font-size:0.75rem;">Select a stock from the table</span></div>
           </div>
-          <div class="smc-box">
-            <div class="smc-box-title">Same-Day Fair Value Gaps & Liquidity</div>
-            <div id="panelFVGList"><span style="color:var(--muted);">--</span></div>
+          <div class="tele-card">
+            <div class="tele-head"><span>Fair Value Gaps & Session Liquidity</span></div>
+            <div id="panelFVGList"><span style="color:var(--text-muted); font-size:0.75rem;">--</span></div>
           </div>
         </div>
 
-        <div class="smc-box">
-          <div class="smc-box-title">
-            <span>Order Block Created Time Log (Text)</span>
-            <button class="zoom-btn" style="padding:2px 7px; font-size:0.7rem;" onclick="copyObTextLog()">📋 Copy Text</button>
+        <div class="tele-card">
+          <div class="tele-head">
+            <span>Order Block Timestamp Audit Log</span>
+            <button class="btn" style="padding:3px 8px; font-size:0.69rem;" onclick="copyObTextLog()">📋 Copy Log</button>
           </div>
-          <div class="ob-text-log" id="obTextLog">Select a stock to view its same-day Order Block created timestamps...</div>
+          <div class="log-box" id="obTextLog">Select a stock to inspect its same-day Order Block creation & structure break timestamps...</div>
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <div id="toastBox"></div>
 
@@ -419,22 +639,17 @@
     let vwapSeries = null;
     let timeToUnix = new Map();
 
-    // --- Watchlist Management (Persisted in Browser localStorage + Synced to Backend) ---
     function readLocalWatchlist() {
       try {
         const raw = localStorage.getItem(WL_STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
         return Array.isArray(parsed) ? parsed : [];
-      } catch (e) {
-        return [];
-      }
+      } catch (e) { return []; }
     }
 
     function saveLocalWatchlist(list) {
       watchlist = Array.from(new Set(list.map(s => String(s).trim().toUpperCase().replace('.NS', '')).filter(Boolean))).sort();
-      try {
-        localStorage.setItem(WL_STORAGE_KEY, JSON.stringify(watchlist));
-      } catch (e) {}
+      try { localStorage.setItem(WL_STORAGE_KEY, JSON.stringify(watchlist)); } catch (e) {}
     }
 
     async function loadWatchlist() {
@@ -450,7 +665,6 @@
         saveLocalWatchlist(merged);
         renderWatchlistUI();
 
-        // Push any browser-saved symbols back to Render if Render restarted
         for (const sym of merged) {
           if (!serverWl.includes(sym)) {
             fetch('/api/watchlist', {
@@ -489,33 +703,27 @@
       saveLocalWatchlist(watchlist.filter(s => s !== sym));
       renderWatchlistUI();
       renderTable();
-
       try {
-        await fetch(`/api/watchlist?symbol=${encodeURIComponent(sym)}`, {
-          method: 'DELETE'
-        });
+        await fetch(`/api/watchlist?symbol=${encodeURIComponent(sym)}`, { method: 'DELETE' });
       } catch (e) {}
     }
 
     function toggleWatchlistSymbol(sym, event) {
       if (event) event.stopPropagation();
-      if (watchlist.includes(sym)) {
-        removeWatchlistStock(sym);
-      } else {
-        addWatchlistStock(sym);
-      }
+      if (watchlist.includes(sym)) removeWatchlistStock(sym);
+      else addWatchlistStock(sym);
     }
 
     function renderWatchlistUI() {
       const box = document.getElementById('watchlistChips');
       if (!watchlist.length) {
-        box.innerHTML = `<span style="color:var(--muted); font-size:0.76rem;">No stocks in watchlist yet — add stocks above to enable alerts</span>`;
+        box.innerHTML = `<span style="color:var(--text-muted); font-size:0.75rem;">Add symbols for priority alerts</span>`;
         return;
       }
       box.innerHTML = watchlist.map(sym => `
-        <span class="wl-chip" onclick="filterToSymbol('${sym}')" title="Click to search ${sym}">
+        <span class="wl-chip" onclick="filterToSymbol('${sym}')" title="Filter ${sym}">
           ★ ${sym}
-          <span class="wl-remove" onclick="event.stopPropagation(); removeWatchlistStock('${sym}')" title="Remove">×</span>
+          <span class="wl-x" onclick="event.stopPropagation(); removeWatchlistStock('${sym}')">×</span>
         </span>
       `).join('');
     }
@@ -526,7 +734,6 @@
       onSearchInput();
     }
 
-    // --- TradingView Lightweight Chart Setup ---
     function formatIstTime(unixSec, includeDate = false) {
       const dt = new Date((unixSec + 19800) * 1000);
       const hh = String(dt.getUTCHours()).padStart(2, '0');
@@ -544,13 +751,14 @@
         width: container.clientWidth,
         height: container.clientHeight,
         layout: {
-          background: { type: 'solid', color: '#080c12' },
-          textColor: '#8b9bb4',
+          background: { type: 'solid', color: '#060911' },
+          textColor: '#94a3b8',
+          fontFamily: "'JetBrains Mono', monospace",
           fontSize: 11,
         },
         grid: {
-          vertLines: { color: '#141d2e' },
-          horzLines: { color: '#141d2e' },
+          vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
+          horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
         },
         crosshair: {
           mode: LightweightCharts.CrosshairMode.Normal,
@@ -558,11 +766,11 @@
           horzLine: { color: '#475569', width: 1, style: 2, labelBackgroundColor: '#1e293b' },
         },
         rightPriceScale: {
-          borderColor: '#26324a',
+          borderColor: 'rgba(148, 163, 184, 0.14)',
           scaleMargins: { top: 0.1, bottom: 0.18 },
         },
         timeScale: {
-          borderColor: '#26324a',
+          borderColor: 'rgba(148, 163, 184, 0.14)',
           timeVisible: true,
           secondsVisible: false,
           rightOffset: 5,
@@ -578,11 +786,11 @@
 
       candleSeries = tvChart.addCandlestickSeries({
         upColor: '#10b981',
-        downColor: '#ef4444',
+        downColor: '#f43f5e',
         borderUpColor: '#10b981',
-        borderDownColor: '#ef4444',
+        borderDownColor: '#f43f5e',
         wickUpColor: '#10b981',
-        wickDownColor: '#ef4444',
+        wickDownColor: '#f43f5e',
       });
 
       volumeSeries = tvChart.addHistogramSeries({
@@ -592,7 +800,7 @@
       volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
 
       vwapSeries = tvChart.addLineSeries({
-        color: '#60a5fa',
+        color: '#38bdf8',
         lineWidth: 2,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         priceLineVisible: false,
@@ -611,10 +819,7 @@
           updateOhlcHeader({
             date: formatIstTime(param.time, true).slice(0, 6),
             time: formatIstTime(param.time, false),
-            open: bar.open,
-            high: bar.high,
-            low: bar.low,
-            close: bar.close,
+            open: bar.open, high: bar.high, low: bar.low, close: bar.close,
             vwap: vw ? vw.value : null,
           });
         }
@@ -646,7 +851,7 @@
 
       if (!tvChart || !candleSeries || !selectedOB || !currentCandles.length) return;
 
-      const rightAxisW = tvChart.priceScale('right').width() || 60;
+      const rightAxisW = tvChart.priceScale('right').width() || 62;
       const maxRightX = W - rightAxisW;
       const timeScale = tvChart.timeScale();
 
@@ -665,15 +870,14 @@
           if (yTop === null || yBot === null) return;
 
           const bullF = f.dir > 0;
-          ctx.fillStyle = bullF ? 'rgba(56, 189, 248, 0.12)' : 'rgba(244, 114, 182, 0.12)';
+          ctx.fillStyle = bullF ? 'rgba(56, 189, 248, 0.11)' : 'rgba(244, 114, 182, 0.11)';
           ctx.fillRect(startX, yTop, maxRightX - startX, Math.max(2, yBot - yTop));
         });
       }
 
       if (showOB) {
         const zones = (selectedOB.allZones && selectedOB.allZones.length)
-          ? selectedOB.allZones
-          : [selectedOB];
+          ? selectedOB.allZones : [selectedOB];
 
         zones.forEach(z => {
           const unix = timeToUnix.get(z.obTimestamp);
@@ -686,16 +890,16 @@
           const bullZ = z.type === 'BULLISH';
           const boxH = Math.max(3, yBot - yTop);
 
-          ctx.fillStyle = bullZ ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)';
+          ctx.fillStyle = bullZ ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)';
           ctx.fillRect(startX, yTop, maxRightX - startX, boxH);
 
-          ctx.strokeStyle = bullZ ? 'rgba(16, 185, 129, 0.85)' : 'rgba(239, 68, 68, 0.85)';
+          ctx.strokeStyle = bullZ ? 'rgba(16, 185, 129, 0.85)' : 'rgba(244, 63, 94, 0.85)';
           ctx.lineWidth = 1.2;
           ctx.strokeRect(startX, yTop, maxRightX - startX, boxH);
 
-          ctx.fillStyle = bullZ ? '#34d399' : '#f87171';
-          ctx.font = 'bold 11px monospace';
-          ctx.fillText(`Order Block ${z.zoneLow}-${z.zoneHigh} (${z.createdTime})`, startX + 5, yTop - 4);
+          ctx.fillStyle = bullZ ? '#34d399' : '#fb7185';
+          ctx.font = "600 10.5px 'JetBrains Mono', monospace";
+          ctx.fillText(`OB ₹${z.zoneLow}-${z.zoneHigh} (${z.createdTime})`, startX + 6, yTop - 4);
         });
       }
 
@@ -723,8 +927,8 @@
     function toggleExpandChart() {
       const card = document.getElementById('chartCard');
       const btn = document.getElementById('expandChartBtn');
-      const expanded = card.classList.toggle('expanded');
-      btn.textContent = expanded ? '✕ Close Fullscreen' : '⛶ Expand';
+      const expanded = card.classList.toggle('fullscreen');
+      btn.textContent = expanded ? '✕ Exit Fullscreen' : '⛶ Fullscreen';
       setTimeout(() => {
         if (tvChart) {
           const container = document.getElementById('tvChartContainer');
@@ -752,8 +956,8 @@
     function toggleSound() {
       soundEnabled = !soundEnabled;
       const btn = document.getElementById('soundBtn');
-      btn.textContent = soundEnabled ? '🔔 Watchlist Alerts: ON' : '🔕 Watchlist Alerts: OFF';
-      btn.classList.toggle('sound-on', soundEnabled);
+      btn.textContent = soundEnabled ? '🔔 Alerts: ON' : '🔕 Alerts: OFF';
+      btn.classList.toggle('btn-sound-on', soundEnabled);
     }
 
     function playAlertBeep(isBull) {
@@ -780,9 +984,9 @@
       const isBull = ob.type === 'BULLISH';
       div.className = 'toast';
       div.innerHTML = `
-        <strong>★ WATCHLIST ALERT: ${ob.symbol} (${isBull ? 'BULLISH' : 'BEARISH'})</strong><br/>
-        Zone: ₹${ob.zoneLow.toFixed(2)} – ₹${ob.zoneHigh.toFixed(2)} | LTP: ₹${ob.ltp.toFixed(2)}<br/>
-        <span style="color:#fcd34d; font-size:0.76rem;">OB Created @ ${ob.createdTime} IST (${ob.eventType} @ ${ob.formedTime})</span>
+        <strong style="color:#fbbf24;">★ WATCHLIST ALERT: ${ob.symbol} (${isBull ? 'BULLISH' : 'BEARISH'})</strong><br/>
+        <span class="mono">Zone: ₹${ob.zoneLow.toFixed(2)} – ₹${ob.zoneHigh.toFixed(2)} | LTP: ₹${ob.ltp.toFixed(2)}</span><br/>
+        <span style="color:var(--text-secondary); font-size:0.74rem;">Created @ ${ob.createdTime} IST (${ob.eventType} @ ${ob.formedTime})</span>
       `;
       box.prepend(div);
       setTimeout(() => div.remove(), 6500);
@@ -816,7 +1020,7 @@
 
         const badge = document.getElementById('statusBadge');
         badge.textContent = data.status || 'LIVE';
-        badge.className = 'badge-live' + ((data.status || '').includes('OFF') ? ' badge-off' : '');
+        badge.className = 'status-pill' + ((data.status || '').includes('OFF') ? ' replay' : '');
 
         document.getElementById('kpiScanned').textContent = data.scanned_count || 0;
         document.getElementById('kpiModeNote').textContent = `Last scan ${data.last_scan_ist || '--:--:--'}`;
@@ -824,8 +1028,8 @@
         processIncomingOBs(data.active_obs || []);
       } catch (err) {
         const badge = document.getElementById('statusBadge');
-        badge.textContent = 'WAKING SERVER...';
-        badge.className = 'badge-live badge-off';
+        badge.textContent = 'WAKING SERVER';
+        badge.className = 'status-pill replay';
       }
     }
 
@@ -833,12 +1037,9 @@
       mode = 'REPLAY';
       seenIds.clear();
       initialLoadDone = false;
-      if (replayRetryTimer) {
-        clearTimeout(replayRetryTimer);
-        replayRetryTimer = null;
-      }
+      if (replayRetryTimer) { clearTimeout(replayRetryTimer); replayRetryTimer = null; }
       document.getElementById('obTableBody').innerHTML =
-        `<tr><td colspan="8" class="empty-state">Loading same-day 5m F&O session...</td></tr>`;
+        `<tr><td colspan="8" class="empty-msg">Loading same-day 5m F&O session...</td></tr>`;
       await loadReplayBar(999);
     }
 
@@ -851,10 +1052,7 @@
     }
 
     async function stepReplay(delta) {
-      if (mode !== 'REPLAY') {
-        await startReplay();
-        return;
-      }
+      if (mode !== 'REPLAY') { await startReplay(); return; }
       replayStep = Math.max(0, Math.min(replayTotalBars - 1, replayStep + delta));
       await loadReplayBar(replayStep);
     }
@@ -873,23 +1071,21 @@
 
         if (res.status === 202 || data.loading) {
           document.getElementById('obTableBody').innerHTML =
-            `<tr><td colspan="8" class="empty-state">${data.message || 'Warming 5m NSE F&O candle cache (~10s)...'}</td></tr>`;
-          replayRetryTimer = setTimeout(() => loadReplayBar(step), 3000);
+            `<tr><td colspan="8" class="empty-msg">${data.message || 'Warming 5m NSE F&O candle cache...'}</td></tr>`;
+          replayRetryTimer = setTimeout(() => loadReplayBar(step), 2500);
           return;
         }
 
         if (data.error) {
           document.getElementById('obTableBody').innerHTML =
-            `<tr><td colspan="8" class="empty-state">${data.error}</td></tr>`;
+            `<tr><td colspan="8" class="empty-msg">${data.error}</td></tr>`;
           return;
         }
 
         if (data.available_dates && data.available_dates.length > 0) {
           const sel = document.getElementById('dateSelect');
           if (sel.options.length <= 1) {
-            sel.innerHTML = data.available_dates
-              .map(d => `<option value="${d}">${d}</option>`)
-              .join('');
+            sel.innerHTML = data.available_dates.map(d => `<option value="${d}">${d}</option>`).join('');
           }
           selectedDate = data.date;
           sel.value = data.date;
@@ -903,18 +1099,18 @@
 
         const badge = document.getElementById('statusBadge');
         badge.textContent = data.status;
-        badge.className = 'badge-live badge-off';
+        badge.className = 'status-pill replay';
 
         document.getElementById('replayClock').textContent = `${data.bar_time_ist} IST`;
         document.getElementById('kpiScanned').textContent = data.scanned_count;
         document.getElementById('kpiSessionDate').textContent = data.date;
-        document.getElementById('kpiModeNote').textContent = `Same-Day Bar ${data.step + 1}/${data.total_bars}`;
+        document.getElementById('kpiModeNote').textContent = `Bar ${data.step + 1} of ${data.total_bars}`;
 
         processIncomingOBs(data.active_obs || []);
       } catch (err) {
         document.getElementById('obTableBody').innerHTML =
-          `<tr><td colspan="8" class="empty-state">Server waking up on Render, retrying in 3s...</td></tr>`;
-        replayRetryTimer = setTimeout(() => loadReplayBar(step), 3000);
+          `<tr><td colspan="8" class="empty-msg">Reconnecting to server, retrying in 2.5s...</td></tr>`;
+        replayRetryTimer = setTimeout(() => loadReplayBar(step), 2500);
       }
     }
 
@@ -923,14 +1119,11 @@
       if (autoPlayTimer) {
         clearInterval(autoPlayTimer);
         autoPlayTimer = null;
-        btn.textContent = '⏯ Auto (2s)';
+        btn.textContent = '⏯ Auto';
       } else {
         btn.textContent = '⏸ Pause';
         autoPlayTimer = setInterval(async () => {
-          if (replayStep >= replayTotalBars - 1) {
-            toggleAutoPlay();
-            return;
-          }
+          if (replayStep >= replayTotalBars - 1) { toggleAutoPlay(); return; }
           await stepReplay(1);
         }, 2000);
       }
@@ -938,10 +1131,7 @@
 
     function switchToLive() {
       if (autoPlayTimer) toggleAutoPlay();
-      if (replayRetryTimer) {
-        clearTimeout(replayRetryTimer);
-        replayRetryTimer = null;
-      }
+      if (replayRetryTimer) { clearTimeout(replayRetryTimer); replayRetryTimer = null; }
       mode = 'LIVE';
       selectedDate = '';
       seenIds.clear();
@@ -973,13 +1163,12 @@
       document.getElementById('kpiTotal').textContent = obs.length;
       document.getElementById('kpiSplit').textContent = `${bullCount} Bullish • ${bearCount} Bearish`;
       document.getElementById('kpiWlCount').textContent = wlObs.length;
-      document.getElementById('kpiRetestSub').textContent = `${retestCount} total retesting`;
+      document.getElementById('kpiRetestSub').textContent = `${retestCount} retesting now`;
       if (obs.length > 0 && obs[0].sessionDate) {
         document.getElementById('kpiSessionDate').textContent = obs[0].sessionDate;
       }
 
       const visible = renderTable();
-
       if (visible.length > 0) {
         const current = (selectedOB && visible.find(x => x.symbol === selectedOB.symbol)) || visible[0];
         selectOB(current);
@@ -988,10 +1177,9 @@
 
     function setFilter(filter, btn) {
       currentFilter = filter;
-      document.querySelectorAll('.pill').forEach(p => {
+      document.querySelectorAll('.seg-btn').forEach(p => {
         if (!p.id.startsWith('btnLayer')) {
-          p.classList.remove('active');
-          p.classList.remove('wl-active');
+          p.classList.remove('active', 'wl-active');
         }
       });
       btn.classList.add(filter === 'WATCHLIST' ? 'wl-active' : 'active');
@@ -1014,11 +1202,11 @@
 
       if (filtered.length === 0) {
         const msg = currentFilter === 'WATCHLIST'
-          ? `No same-day 5m Order Blocks active yet for your ★ Watchlist stocks.`
+          ? `No same-day 5m Order Blocks active yet for your ★ Watchlist symbols.`
           : searchQuery
-            ? `No same-day 5m Order Block found matching "<b>${searchQuery}</b>".`
-            : `No same-day 5m Order Blocks active at this candle. Click <b>▶ Load Session</b> or <b>Step +5m ▶</b>.`;
-        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">${msg}</td></tr>`;
+            ? `No Order Block found matching "<b>${searchQuery}</b>".`
+            : `No same-day 5m Order Blocks active at this bar. Click <b>▶ Load Session</b> or <b>+5m ▶</b>.`;
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-msg">${msg}</td></tr>`;
         return filtered;
       }
 
@@ -1026,25 +1214,33 @@
         const isBull = ob.type === 'BULLISH';
         const isSel = selectedOB && ob.symbol === selectedOB.symbol;
         const inWl = watchlist.includes(ob.symbol);
-        const zBadge = ob.zoneCount > 1 ? `<span class="tag-zones">${ob.zoneCount}</span>` : '';
+        const zBadge = ob.zoneCount > 1 ? `<span class="zone-count">${ob.zoneCount}</span>` : '';
+        const proxPct = Math.max(8, Math.min(100, Math.round(100 - ob.distancePct * 45)));
+        const proxColor = ob.status === 'RETESTING' ? '#fbbf24' : (isBull ? '#10b981' : '#f43f5e');
+
         return `
           <tr class="${isSel ? 'selected' : ''}" onclick='selectOB(${JSON.stringify(ob)})'>
             <td>
-              <button class="star-btn ${inWl ? 'in-wl' : ''}" onclick="toggleWatchlistSymbol('${ob.symbol}', event)" title="Toggle Watchlist Alert">
+              <button class="star-toggle ${inWl ? 'active' : ''}" onclick="toggleWatchlistSymbol('${ob.symbol}', event)" title="Toggle Watchlist">
                 ${inWl ? '★' : '☆'}
               </button>
-              <strong>${ob.symbol}</strong>${zBadge}
+              <span class="sym-name">${ob.symbol}</span>${zBadge}
             </td>
-            <td><span class="tag ${isBull ? 'tag-bull' : 'tag-bear'}">${ob.type}</span></td>
-            <td>₹${ob.zoneLow.toFixed(2)} – ₹${ob.zoneHigh.toFixed(2)}</td>
-            <td>₹${ob.ltp.toFixed(2)}</td>
-            <td>${ob.distancePct.toFixed(2)}%</td>
-            <td><strong>${ob.createdTime}</strong></td>
-            <td>${ob.eventType} ${ob.formedTime}</td>
+            <td><span class="dir-badge ${isBull ? 'dir-bull' : 'dir-bear'}">${isBull ? '▲ BULL' : '▼ BEAR'}</span></td>
+            <td class="mono">₹${ob.zoneLow.toFixed(2)} – ₹${ob.zoneHigh.toFixed(2)}</td>
+            <td class="mono" style="font-weight:600;">₹${ob.ltp.toFixed(2)}</td>
+            <td>
+              <div class="dist-bar-wrap mono">
+                <div class="dist-track"><div class="dist-fill" style="width:${proxPct}%; background:${proxColor};"></div></div>
+                <span>${ob.distancePct.toFixed(2)}%</span>
+              </div>
+            </td>
+            <td class="mono" style="font-weight:600; color:var(--text-primary);">${ob.createdTime}</td>
+            <td class="mono" style="color:var(--text-secondary);">${ob.eventType} ${ob.formedTime}</td>
             <td>
               ${ob.status === 'RETESTING'
-                ? '<span class="tag tag-retest">RETESTING</span>'
-                : '<span style="color:var(--muted);font-size:0.76rem;">Active</span>'}
+                ? '<span class="retest-badge">● RETESTING</span>'
+                : '<span style="color:var(--text-muted); font-size:0.74rem;">Active</span>'}
             </td>
           </tr>
         `;
@@ -1063,19 +1259,19 @@
       const isBull = ob.type === 'BULLISH';
       const targetDay = ob.sessionDate || selectedDate || '';
       document.getElementById('inspectorTitle').textContent = `${ob.symbol} • Same-Day 5m Chart (${targetDay})`;
-      document.getElementById('tvSymbolLabel').textContent = `${ob.symbol} • 5m NSE (${targetDay})`;
+      document.getElementById('tvSymbolLabel').textContent = `${ob.symbol} • NSE 5M • ${targetDay}`;
       const typeTag = document.getElementById('inspectorType');
-      typeTag.textContent = `${ob.type} (${ob.eventType})`;
-      typeTag.className = 'tag ' + (isBull ? 'tag-bull' : 'tag-bear');
+      typeTag.textContent = `${isBull ? '▲ BULLISH' : '▼ BEARISH'} • ${ob.eventType}`;
+      typeTag.className = 'dir-badge ' + (isBull ? 'dir-bull' : 'dir-bear');
 
       const zones = (ob.allZones && ob.allZones.length) ? ob.allZones : [ob];
       document.getElementById('panelOBList').innerHTML = zones.slice().reverse().map(z => {
         const isB = z.type === 'BULLISH';
-        const col = isB ? '#10b981' : '#ef4444';
-        const st = z.tested ? 'tested' : 'untested';
-        return `<div class="zone-line" style="color:${col};">
-          <span>${isB ? 'Bull' : 'Bear'} ${z.zoneLow}–${z.zoneHigh}</span>
-          <span style="color:var(--muted);">OB @ <b>${z.createdTime}</b> • ${st}</span>
+        const col = isB ? '#34d399' : '#fb7185';
+        const st = z.tested ? 'Tested' : 'Fresh';
+        return `<div class="tele-row" style="color:${col};">
+          <span>${isB ? 'Bull' : 'Bear'} ₹${z.zoneLow}–${z.zoneHigh}</span>
+          <span style="color:var(--text-secondary);"><b>${z.createdTime}</b> • ${st}</span>
         </div>`;
       }).join('');
 
@@ -1085,21 +1281,25 @@
         ? nearFVGs.map(f => {
             const isB = f.dir > 0;
             const col = isB ? '#38bdf8' : '#f472b6';
-            return `<div class="zone-line" style="color:${col};">
+            return `<div class="tele-row" style="color:${col};">
               <span>${isB ? 'Bull' : 'Bear'} FVG ${f.lo}–${f.hi}</span>
-              <span style="color:var(--muted);">@ ${f.hm} • ${f.status}</span>
+              <span style="color:var(--text-secondary);">@ ${f.hm} • ${f.status}</span>
             </div>`;
           }).join('')
-        : `<div style="color:var(--muted); margin-bottom:4px;">No unfilled same-day FVGs</div>`;
+        : `<div style="color:var(--text-muted); font-size:0.74rem; padding:3px 0;">No unfilled same-day FVGs</div>`;
 
       document.getElementById('panelFVGList').innerHTML = fvgHtml + `
-        <div style="color:var(--muted); margin-top:4px; border-top:1px solid var(--border); padding-top:4px;">
-          PDH: <b>${liq.pdh ?? '--'}</b> • PDL: <b>${liq.pdl ?? '--'}</b> • VWAP: <b>${ob.vwap ?? '--'}</b>
+        <div class="liq-pills">
+          <span class="liq-tag">PDH: <b>${liq.pdh ?? '--'}</b></span>
+          <span class="liq-tag">PDL: <b>${liq.pdl ?? '--'}</b></span>
+          <span class="liq-tag">OR: <b>${liq.or_lo ?? '--'}–${liq.or_hi ?? '--'}</b></span>
+          <span class="liq-tag">VWAP: <b>${ob.vwap ?? '--'}</b></span>
+          <span class="liq-tag">Buyers: <b>${ob.buyersPct ?? '--'}%</b></span>
         </div>
       `;
 
       const lines = zones.map((z, idx) =>
-        `${idx + 1}. [${targetDay}] ${z.symbol} ${z.type} OB | Zone: ₹${z.zoneLow.toFixed(2)}–₹${z.zoneHigh.toFixed(2)} | OB Created: ${z.createdTime} IST | ${z.eventType} Break: ${z.formedTime} IST | ${z.tested ? 'Tested' : 'Untested'}`
+        `${idx + 1}. [${targetDay}] ${z.symbol} ${z.type} OB | Zone: ₹${z.zoneLow.toFixed(2)}–₹${z.zoneHigh.toFixed(2)} | OB Created: ${z.createdTime} IST | ${z.eventType} Break: ${z.formedTime} IST | ${z.tested ? 'Tested' : 'Fresh'}`
       );
       document.getElementById('obTextLog').textContent = lines.join('\n');
 
@@ -1122,7 +1322,7 @@
             tvVols.push({
               time: unix,
               value: c.volume,
-              color: c.close >= c.open ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)',
+              color: c.close >= c.open ? 'rgba(16, 185, 129, 0.24)' : 'rgba(244, 63, 94, 0.24)',
             });
             if (c.vwap !== null && c.vwap !== undefined) {
               tvVwaps.push({ time: unix, value: c.vwap });
@@ -1134,14 +1334,10 @@
           vwapSeries.setData(tvVwaps);
           vwapSeries.applyOptions({ visible: showVWAP });
 
-          const last = currentCandles[currentCandles.length - 1];
-          updateOhlcHeader(last);
+          updateOhlcHeader(currentCandles[currentCandles.length - 1]);
 
-          if (isNewSymbol) {
-            tvFitLatest();
-          } else {
-            requestAnimationFrame(drawSmcOverlays);
-          }
+          if (isNewSymbol) tvFitLatest();
+          else requestAnimationFrame(drawSmcOverlays);
         }
       } catch (e) {}
     }
@@ -1152,10 +1348,10 @@
     }
 
     function updateOhlcHeader(c) {
-      const color = c.close >= c.open ? '#10b981' : '#ef4444';
-      const vwTxt = c.vwap ? ` <span style="color:#60a5fa;">VWAP:${Number(c.vwap).toFixed(2)}</span>` : '';
+      const color = c.close >= c.open ? '#10b981' : '#f43f5e';
+      const vwTxt = c.vwap ? ` <span style="color:#38bdf8;">VWAP:${Number(c.vwap).toFixed(2)}</span>` : '';
       document.getElementById('ohlcReadout').innerHTML = `
-        <span style="color:#94a3b8">${c.date} ${c.time}</span>
+        <span style="color:var(--text-secondary)">${c.date} ${c.time}</span>
         <span>O:<b style="color:${color}">${Number(c.open).toFixed(2)}</b></span>
         <span>H:<b style="color:${color}">${Number(c.high).toFixed(2)}</b></span>
         <span>L:<b style="color:${color}">${Number(c.low).toFixed(2)}</b></span>
