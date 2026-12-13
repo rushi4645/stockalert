@@ -10,11 +10,15 @@ import pandas as pd
 import yfinance as yf
 from flask import Flask, jsonify, request, send_file
 
+# Prevent SQLite database-is-locked errors across threads on Render's filesystem
+os.makedirs("/tmp/yf_tz_cache", exist_ok=True)
+yf.set_tz_cache_location("/tmp/yf_tz_cache")
+
 IST = pytz.timezone("Asia/Kolkata")
 PORT = int(os.environ.get("PORT", 8820))
 MIN_PRICE = 100.0
-CACHE_FILE = "replay_5m_cache.pkl"
-WATCHLIST_FILE = "watchlist.json"
+CACHE_FILE = "/tmp/replay_5m_cache.pkl"
+WATCHLIST_FILE = "/tmp/watchlist.json"
 
 app = Flask(__name__)
 
@@ -99,6 +103,7 @@ def _hm(t):
 
 
 def trim_incomplete_live_bar(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop the last bar ONLY if its timestamp belongs to the currently forming 5m candle."""
     if df is None or df.empty:
         return df
     current_bar_start = pd.Timestamp(datetime.now(IST)).floor("5min")
@@ -358,8 +363,50 @@ def detect_5m_order_blocks_at_slice(clean_sym, closed):
     return [primary]
 
 
+def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size: int = 35) -> dict:
+    """Download 5m candles in rate-limit-safe batches without SQLite thread locking."""
+    data_map = {}
+    for i in range(0, len(symbols), batch_size):
+        batch = symbols[i:i + batch_size]
+        try:
+            raw = yf.download(
+                tickers=batch,
+                period=period,
+                interval="5m",
+                group_by="ticker",
+                threads=False,
+                progress=False
+            )
+        except Exception as e:
+            print(f"[WARN] Batch {i // batch_size + 1} failed: {e}")
+            continue
+
+        if raw is None or raw.empty:
+            continue
+
+        top_cols = set(raw.columns.get_level_values(0)) if isinstance(raw.columns, pd.MultiIndex) else set()
+        for sym in batch:
+            if isinstance(raw.columns, pd.MultiIndex):
+                if sym not in top_cols:
+                    continue
+                df = raw[sym].dropna().copy()
+            else:
+                df = raw.dropna().copy()
+
+            if df.empty:
+                continue
+            if df.index.tz is None:
+                df.index = df.index.tz_localize("UTC").tz_convert(IST)
+            else:
+                df.index = df.index.tz_convert(IST)
+            data_map[sym.replace(".NS", "")] = df
+
+        time.sleep(0.35)
+    return data_map
+
+
 def prepare_replay_session(force_refresh: bool = False):
-    """Low-RAM (5d, 6 threads) download + disk cache safe for Render 512MB instances."""
+    """Rate-limit-safe download + disk cache for Render 512MB instances."""
     with replay_lock:
         if replay_cache["loaded"] and not force_refresh:
             return True
@@ -385,45 +432,26 @@ def prepare_replay_session(force_refresh: bool = False):
                 print(f"[WARN] Cache read failed ({e}), downloading fresh...")
 
         symbols = load_nse_fno_symbols()
-        print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks...")
-        raw = yf.download(
-            tickers=symbols,
-            period="5d",
-            interval="5m",
-            group_by="ticker",
-            threads=6,
-            progress=False
-        )
-        if raw.empty:
-            replay_cache["error"] = "Yahoo Finance returned empty data"
+        print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks in safe batches...")
+        data_map = download_in_safe_batches(symbols, period="5d", batch_size=35)
+
+        if not data_map:
+            replay_cache["error"] = "Yahoo Finance rate-limited Render IP (0 stocks returned). Click Load Session to retry."
             return False
 
-        data_map = {}
         all_dates = set()
-        top_cols = set(raw.columns.get_level_values(0))
-
-        for sym in symbols:
-            if sym not in top_cols:
-                continue
-            df = raw[sym].dropna().copy()
-            if df.empty:
-                continue
-            if df.index.tz is None:
-                df.index = df.index.tz_localize("UTC").tz_convert(IST)
-            else:
-                df.index = df.index.tz_convert(IST)
-            clean_sym = sym.replace(".NS", "")
-            data_map[clean_sym] = df
+        for df in data_map.values():
             all_dates.update(ts.date().strftime("%Y-%m-%d") for ts in df.index)
 
         sorted_dates = sorted(all_dates, reverse=True)
         if not sorted_dates:
-            replay_cache["error"] = "No valid trading dates parsed"
+            replay_cache["error"] = "No valid trading dates parsed."
             return False
 
         replay_cache["loaded"] = True
         replay_cache["available_dates"] = sorted_dates
         replay_cache["data_by_sym"] = data_map
+        print(f"[READY] Loaded {len(data_map)} F&O stocks across dates: {sorted_dates}")
 
         try:
             with open(CACHE_FILE, "wb") as f:
@@ -432,7 +460,6 @@ def prepare_replay_session(force_refresh: bool = False):
                     "available_dates": sorted_dates,
                     "data_by_sym": data_map
                 }, f)
-            print(f"[CACHE] Saved {len(data_map)} F&O stocks to {CACHE_FILE}")
         except Exception as e:
             print(f"[WARN] Could not save cache: {e}")
 
@@ -465,33 +492,20 @@ def live_scanner_loop():
 
         all_obs = []
         live_map = {}
-        raw = yf.download(
-            tickers=symbols, period="5d", interval="5m",
-            group_by="ticker", threads=6, progress=False
-        )
-        if not raw.empty:
-            top_cols = set(raw.columns.get_level_values(0))
-            for sym in symbols:
-                if sym in top_cols:
-                    df = raw[sym].dropna().copy()
-                    if not df.empty:
-                        if df.index.tz is None:
-                            df.index = df.index.tz_localize("UTC").tz_convert(IST)
-                        else:
-                            df.index = df.index.tz_convert(IST)
-                        df = trim_incomplete_live_bar(df)
-                        if df.empty:
-                            continue
-                        clean_sym = sym.replace(".NS", "")
-                        live_map[clean_sym] = df
-                        all_obs.extend(detect_5m_order_blocks_at_slice(clean_sym, df))
+        raw_map = download_in_safe_batches(symbols, period="5d", batch_size=35)
+        for clean_sym, df in raw_map.items():
+            trimmed = trim_incomplete_live_bar(df)
+            if trimmed.empty:
+                continue
+            live_map[clean_sym] = trimmed
+            all_obs.extend(detect_5m_order_blocks_at_slice(clean_sym, trimmed))
 
         all_obs.sort(key=lambda x: (x["status"] != "RETESTING", x["distancePct"]))
         with state_lock:
             replay_cache["live_data_by_sym"] = live_map
             scanner_state["status"] = "LIVE_09:15_15:15"
             scanner_state["last_scan_ist"] = datetime.now(IST).strftime("%H:%M:%S")
-            scanner_state["scanned_count"] = len(symbols)
+            scanner_state["scanned_count"] = len(raw_map)
             scanner_state["active_obs"] = all_obs
 
         time.sleep(300 - (int(time.time()) % 300) + 4)
@@ -542,11 +556,15 @@ def api_order_blocks():
 def api_replay():
     force = request.args.get("reload") == "1"
     if not replay_cache["loaded"] or force:
+        if replay_cache["error"] and not replay_cache["loading"]:
+            err_msg = replay_cache["error"]
+            replay_cache["error"] = None
+            return jsonify({"error": err_msg}), 502
         if not replay_cache["loading"]:
             threading.Thread(target=prepare_replay_session, args=(force,), daemon=True).start()
         return jsonify({
             "loading": True,
-            "message": "Warming 5m NSE F&O candle cache on Render (~10s)..."
+            "message": "Fetching 5m NSE F&O data in safe batches (~15s)..."
         }), 202
 
     avail_dates = replay_cache["available_dates"]
@@ -600,7 +618,7 @@ def api_candles():
         df = replay_cache["data_by_sym"].get(symbol)
 
     if df is None and symbol:
-        raw = yf.download(f"{symbol}.NS", period="5d", interval="5m", progress=False)
+        raw = yf.download(f"{symbol}.NS", period="5d", interval="5m", threads=False, progress=False)
         if not raw.empty:
             if isinstance(raw.columns, pd.MultiIndex):
                 raw.columns = raw.columns.get_level_values(0)
