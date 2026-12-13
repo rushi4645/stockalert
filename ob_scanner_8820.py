@@ -361,6 +361,30 @@ def detect_5m_order_blocks_at_slice(clean_sym, closed):
     return [primary]
 
 
+def sync_replay_cache_from_disk(force_refresh: bool = False) -> bool:
+    """Hydrate in-memory replay_cache from /tmp/replay_5m_cache.pkl inside the active Gunicorn worker."""
+    if replay_cache["loaded"] and not force_refresh:
+        return True
+    if force_refresh or not os.path.exists(CACHE_FILE):
+        return False
+
+    today_str = datetime.now(IST).strftime("%Y-%m-%d")
+    try:
+        with open(CACHE_FILE, "rb") as f:
+            saved = pickle.load(f)
+        if saved.get("saved_date") == today_str and saved.get("data_by_sym"):
+            replay_cache["loaded"] = True
+            replay_cache["loading"] = False
+            replay_cache["error"] = None
+            replay_cache["available_dates"] = saved["available_dates"]
+            replay_cache["data_by_sym"] = saved["data_by_sym"]
+            print(f"[CACHE] Hydrated worker with {len(saved['data_by_sym'])} F&O stocks from {CACHE_FILE}", flush=True)
+            return True
+    except Exception as e:
+        print(f"[WARN] Cache read failed ({e})", flush=True)
+    return False
+
+
 def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size: int = 45) -> dict:
     data_map = {}
     total = len(symbols)
@@ -410,7 +434,7 @@ def download_in_safe_batches(symbols: list[str], period: str = "5d", batch_size:
 
 def prepare_replay_session(force_refresh: bool = False):
     with replay_lock:
-        if replay_cache["loaded"] and not force_refresh:
+        if sync_replay_cache_from_disk(force_refresh=force_refresh):
             return True
         if replay_cache["loading"]:
             return False
@@ -420,20 +444,6 @@ def prepare_replay_session(force_refresh: bool = False):
 
     try:
         today_str = datetime.now(IST).strftime("%Y-%m-%d")
-
-        if not force_refresh and os.path.exists(CACHE_FILE):
-            try:
-                with open(CACHE_FILE, "rb") as f:
-                    saved = pickle.load(f)
-                if saved.get("saved_date") == today_str and saved.get("data_by_sym"):
-                    replay_cache["loaded"] = True
-                    replay_cache["available_dates"] = saved["available_dates"]
-                    replay_cache["data_by_sym"] = saved["data_by_sym"]
-                    print(f"[CACHE] Loaded {len(saved['data_by_sym'])} F&O stocks from {CACHE_FILE}", flush=True)
-                    return True
-            except Exception as e:
-                print(f"[WARN] Cache read failed ({e}), downloading fresh...", flush=True)
-
         symbols = load_nse_fno_symbols()
         print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks...", flush=True)
         data_map = download_in_safe_batches(symbols, period="5d", batch_size=45)
@@ -451,21 +461,22 @@ def prepare_replay_session(force_refresh: bool = False):
             replay_cache["error"] = "No valid trading dates parsed."
             return False
 
-        replay_cache["loaded"] = True
-        replay_cache["available_dates"] = sorted_dates
-        replay_cache["data_by_sym"] = data_map
-        print(f"[READY] Loaded {len(data_map)} F&O stocks across dates: {sorted_dates}", flush=True)
-
+        tmp_file = f"{CACHE_FILE}.tmp.{os.getpid()}"
         try:
-            with open(CACHE_FILE, "wb") as f:
+            with open(tmp_file, "wb") as f:
                 pickle.dump({
                     "saved_date": today_str,
                     "available_dates": sorted_dates,
                     "data_by_sym": data_map
                 }, f)
+            os.replace(tmp_file, CACHE_FILE)
         except Exception as e:
             print(f"[WARN] Could not save cache: {e}", flush=True)
 
+        replay_cache["loaded"] = True
+        replay_cache["available_dates"] = sorted_dates
+        replay_cache["data_by_sym"] = data_map
+        print(f"[READY] Loaded {len(data_map)} F&O stocks across dates: {sorted_dates}", flush=True)
         return True
     except Exception as e:
         replay_cache["error"] = str(e)
@@ -548,6 +559,7 @@ def api_watchlist():
 
 @app.route("/api/order-blocks")
 def api_order_blocks():
+    sync_replay_cache_from_disk(force_refresh=False)
     with state_lock:
         payload = dict(scanner_state)
         payload["replay_ready"] = replay_cache["loaded"]
@@ -557,6 +569,8 @@ def api_order_blocks():
 @app.route("/api/replay")
 def api_replay():
     force = request.args.get("reload") == "1"
+    sync_replay_cache_from_disk(force_refresh=force)
+
     if not replay_cache["loaded"] or force:
         if replay_cache["error"] and not replay_cache["loading"]:
             err_msg = replay_cache["error"]
@@ -614,6 +628,8 @@ def api_candles():
     cutoff = request.args.get("cutoff", "")
     ob_ts = request.args.get("ob_ts", "")
     req_date = request.args.get("date", "").strip()
+
+    sync_replay_cache_from_disk(force_refresh=False)
 
     df = replay_cache["live_data_by_sym"].get(symbol)
     if df is None:
