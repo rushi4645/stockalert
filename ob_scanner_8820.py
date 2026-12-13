@@ -11,8 +11,8 @@ import yfinance as yf
 from flask import Flask, jsonify, request, send_file
 
 IST = pytz.timezone("Asia/Kolkata")
-PORT = 8820  # Dedicated port so localhost:8810 stays free
-MIN_PRICE = 100.0  # Exclude stocks priced under ₹100
+PORT = int(os.environ.get("PORT", 8820))
+MIN_PRICE = 100.0
 CACHE_FILE = "replay_5m_cache.pkl"
 WATCHLIST_FILE = "watchlist.json"
 
@@ -26,9 +26,12 @@ scanner_state = {
 }
 state_lock = threading.Lock()
 replay_lock = threading.Lock()
+bg_started = False
 
 replay_cache = {
     "loaded": False,
+    "loading": False,
+    "error": None,
     "available_dates": [],
     "data_by_sym": {},
     "live_data_by_sym": {}
@@ -60,33 +63,17 @@ def load_watchlist() -> list[str]:
 
 def save_watchlist(symbols: list[str]) -> list[str]:
     cleaned = sorted({str(s).strip().upper() for s in symbols if str(s).strip()})
-    with open(WATCHLIST_FILE, "w", encoding="utf-8") as f:
-        json.dump(cleaned, f, indent=2)
+    try:
+        with open(WATCHLIST_FILE, "w", encoding="utf-8") as f:
+            json.dump(cleaned, f, indent=2)
+    except Exception:
+        pass
     return cleaned
 
 
 def load_nse_fno_symbols():
-    """Load NSE F&O tickers via fetch_fno_stocks.py or cached nse_fno_stocks.csv."""
+    """Load NSE F&O tickers from nse_fno_stocks.csv or fallback list."""
     csv_path = "nse_fno_stocks.csv"
-
-    if not os.path.exists(csv_path):
-        try:
-            import fetch_fno_stocks
-            df = fetch_fno_stocks.fetch_all_nse_fno_stocks(save_files=True)
-            if df is not None and not df.empty:
-                col = "yf_ticker" if "yf_ticker" in df.columns else df.columns[0]
-                tickers = [
-                    s if str(s).endswith(".NS") else f"{str(s).strip()}.NS"
-                    for s in df[col].dropna().unique()
-                ]
-                tickers = [
-                    t for t in tickers
-                    if not t.startswith(("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"))
-                ]
-                return tickers
-        except Exception as e:
-            print(f"[WARN] fetch_fno_stocks.py failed ({e}), checking CSV/fallback...")
-
     if os.path.exists(csv_path):
         df = pd.read_csv(csv_path)
         col = "yf_ticker" if "yf_ticker" in df.columns else df.columns[0]
@@ -98,8 +85,8 @@ def load_nse_fno_symbols():
             t for t in tickers
             if not t.startswith(("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"))
         ]
-        return tickers
-
+        if tickers:
+            return tickers
     return [f"{s}.NS" for s in FALLBACK_FNO]
 
 
@@ -112,7 +99,6 @@ def _hm(t):
 
 
 def trim_incomplete_live_bar(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop the last bar ONLY if its timestamp belongs to the currently forming 5m candle."""
     if df is None or df.empty:
         return df
     current_bar_start = pd.Timestamp(datetime.now(IST)).floor("5min")
@@ -122,7 +108,6 @@ def trim_incomplete_live_bar(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def compute_structure_events(df: pd.DataFrame, swing_n: int = 2) -> list[dict]:
-    """1:1 port of structure.swings + structure.structure_events."""
     h_all, l_all = df["high"].values, df["low"].values
     pivots = []
     for i in range(swing_n, len(df) - swing_n):
@@ -158,7 +143,6 @@ def compute_structure_events(df: pd.DataFrame, swing_n: int = 2) -> list[dict]:
 
 
 def compute_fvgs(df: pd.DataFrame, lookback: int = 300) -> list[dict]:
-    """1:1 port of smc.fvgs()."""
     d = df.iloc[-lookback:]
     h, l = d["high"].values, d["low"].values
     out = []
@@ -182,7 +166,6 @@ def compute_fvgs(df: pd.DataFrame, lookback: int = 300) -> list[dict]:
 
 
 def compute_order_blocks(df: pd.DataFrame, events: list[dict], lookback: int = 300) -> list[dict]:
-    """1:1 port of smc.order_blocks()."""
     d = df.iloc[-lookback:]
     o, h, l, c = (d[k].values for k in ("open", "high", "low", "close"))
     idx = {t: i for i, t in enumerate(d.index)}
@@ -215,7 +198,6 @@ def compute_order_blocks(df: pd.DataFrame, events: list[dict], lookback: int = 3
 
 
 def compute_vwap(df: pd.DataFrame):
-    """1:1 port of smc.vwap()."""
     if "volume" not in df or df["volume"].fillna(0).sum() == 0:
         return None
     tp = (df["high"] + df["low"] + df["close"]) / 3
@@ -225,7 +207,6 @@ def compute_vwap(df: pd.DataFrame):
 
 
 def compute_smc_read(df_lower: pd.DataFrame) -> dict | None:
-    """Compute same-day Order Blocks, FVGs, Liquidity, VWAP & Order Flow."""
     if len(df_lower) < 15:
         return None
     events = compute_structure_events(df_lower, swing_n=2)
@@ -299,7 +280,6 @@ def compute_smc_read(df_lower: pd.DataFrame) -> dict | None:
 
 
 def detect_5m_order_blocks_at_slice(clean_sym, closed):
-    """Build same-day scanner row + full SMC payload (OBs, FVGs, Liquidity, VWAP) for one stock."""
     if closed is None or len(closed) < 15:
         return []
 
@@ -379,11 +359,16 @@ def detect_5m_order_blocks_at_slice(clean_sym, closed):
 
 
 def prepare_replay_session(force_refresh: bool = False):
-    """Load 5m F&O history from local disk cache (<0.5s) or fetch in one parallel download."""
+    """Low-RAM (5d, 6 threads) download + disk cache safe for Render 512MB instances."""
     with replay_lock:
         if replay_cache["loaded"] and not force_refresh:
             return True
+        if replay_cache["loading"]:
+            return False
+        replay_cache["loading"] = True
+        replay_cache["error"] = None
 
+    try:
         today_str = datetime.now(IST).strftime("%Y-%m-%d")
 
         if not force_refresh and os.path.exists(CACHE_FILE):
@@ -400,16 +385,17 @@ def prepare_replay_session(force_refresh: bool = False):
                 print(f"[WARN] Cache read failed ({e}), downloading fresh...")
 
         symbols = load_nse_fno_symbols()
-        print(f"[DOWNLOAD] Fetching 7d 5m candles for {len(symbols)} NSE F&O stocks...")
+        print(f"[DOWNLOAD] Fetching 5d 5m candles for {len(symbols)} NSE F&O stocks...")
         raw = yf.download(
             tickers=symbols,
-            period="7d",
+            period="5d",
             interval="5m",
             group_by="ticker",
-            threads=True,
+            threads=6,
             progress=False
         )
         if raw.empty:
+            replay_cache["error"] = "Yahoo Finance returned empty data"
             return False
 
         data_map = {}
@@ -432,6 +418,7 @@ def prepare_replay_session(force_refresh: bool = False):
 
         sorted_dates = sorted(all_dates, reverse=True)
         if not sorted_dates:
+            replay_cache["error"] = "No valid trading dates parsed"
             return False
 
         replay_cache["loaded"] = True
@@ -450,6 +437,12 @@ def prepare_replay_session(force_refresh: bool = False):
             print(f"[WARN] Could not save cache: {e}")
 
         return True
+    except Exception as e:
+        replay_cache["error"] = str(e)
+        print(f"[ERROR] prepare_replay_session failed: {e}")
+        return False
+    finally:
+        replay_cache["loading"] = False
 
 
 def is_market_window(now_ist):
@@ -474,7 +467,7 @@ def live_scanner_loop():
         live_map = {}
         raw = yf.download(
             tickers=symbols, period="5d", interval="5m",
-            group_by="ticker", threads=True, progress=False
+            group_by="ticker", threads=6, progress=False
         )
         if not raw.empty:
             top_cols = set(raw.columns.get_level_values(0))
@@ -486,7 +479,6 @@ def live_scanner_loop():
                             df.index = df.index.tz_localize("UTC").tz_convert(IST)
                         else:
                             df.index = df.index.tz_convert(IST)
-                        # Drop last row ONLY if it belongs to the currently forming 5m bar
                         df = trim_incomplete_live_bar(df)
                         if df.empty:
                             continue
@@ -503,6 +495,19 @@ def live_scanner_loop():
             scanner_state["active_obs"] = all_obs
 
         time.sleep(300 - (int(time.time()) % 300) + 4)
+
+
+def start_background_workers():
+    global bg_started
+    if bg_started:
+        return
+    bg_started = True
+    threading.Thread(target=live_scanner_loop, daemon=True).start()
+    threading.Thread(target=prepare_replay_session, daemon=True).start()
+
+
+# Start background threads at module import so Gunicorn on Render runs them automatically
+start_background_workers()
 
 
 @app.route("/")
@@ -528,16 +533,21 @@ def api_watchlist():
 @app.route("/api/order-blocks")
 def api_order_blocks():
     with state_lock:
-        return jsonify(scanner_state)
+        payload = dict(scanner_state)
+        payload["replay_ready"] = replay_cache["loaded"]
+        return jsonify(payload)
 
 
 @app.route("/api/replay")
 def api_replay():
     force = request.args.get("reload") == "1"
     if not replay_cache["loaded"] or force:
-        ok = prepare_replay_session(force_refresh=force)
-        if not ok:
-            return jsonify({"error": "No 5m session data available"}), 500
+        if not replay_cache["loading"]:
+            threading.Thread(target=prepare_replay_session, args=(force,), daemon=True).start()
+        return jsonify({
+            "loading": True,
+            "message": "Warming 5m NSE F&O candle cache on Render (~10s)..."
+        }), 202
 
     avail_dates = replay_cache["available_dates"]
     req_date = request.args.get("date")
@@ -580,7 +590,6 @@ def api_replay():
 
 @app.route("/api/candles")
 def api_candles():
-    """Return SAME-DAY 5m candles + intraday VWAP series matching the selected date."""
     symbol = request.args.get("symbol", "").strip().upper()
     cutoff = request.args.get("cutoff", "")
     ob_ts = request.args.get("ob_ts", "")
@@ -648,16 +657,5 @@ def api_candles():
 
 
 if __name__ == "__main__":
-    threading.Thread(target=live_scanner_loop, daemon=True).start()
-    threading.Thread(target=prepare_replay_session, daemon=True).start()
-    print(f"5m OB Scanner & Replay Server running at http://localhost:{PORT}")
-    app.run(host="127.0.0.1", port=PORT, debug=False)
-
-# Start background threads at module import so Gunicorn runs them too
-threading.Thread(target=live_scanner_loop, daemon=True).start()
-threading.Thread(target=prepare_replay_session, daemon=True).start()
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", PORT))
-    print(f"5m OB Scanner & Replay Server running at http://0.0.0.0:{port}")
-    app.run(host="0.0.0.0", port=port, debug=False)
+    print(f"5m OB Scanner & Replay Server running at http://0.0.0.0:{PORT}")
+    app.run(host="0.0.0.0", port=PORT, debug=False)

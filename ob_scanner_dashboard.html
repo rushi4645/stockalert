@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NSE F&O 5m Smart Money & Order Block Scanner (Port 8820)</title>
+  <title>NSE F&O 5m Smart Money & Order Block Scanner</title>
   <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -29,7 +29,7 @@
       gap: 12px; background: var(--panel); border: 1px solid var(--border);
       border-radius: 12px; padding: 12px 16px; margin-bottom: 10px;
     }
-    .title-group h1 { font-size: 1.12rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .title-group h1 { font-size: 1.12rem; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .badge-live {
       font-size: 0.72rem; padding: 3px 8px; border-radius: 999px;
       background: var(--bull-bg); color: var(--bull); border: 1px solid rgba(16,185,129,0.35);
@@ -77,7 +77,7 @@
     button.sound-on { border-color: var(--bull); color: var(--bull); }
 
     .kpi-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
       gap: 10px; margin-bottom: 14px;
     }
     .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; }
@@ -122,7 +122,7 @@
       font-size: 0.71rem; text-transform: uppercase; background: var(--panel-2);
       position: sticky; top: 0; z-index: 2;
     }
-    td { padding: 9px 9px; border-bottom: 1px solid var(--border); }
+    td { padding: 9px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
     tr { cursor: pointer; transition: background 0.15s; }
     tr:hover, tr.selected { background: rgba(59, 130, 246, 0.14); }
 
@@ -141,7 +141,7 @@
 
     .inspector-body { padding: 12px 14px; }
     .chart-card.expanded {
-      position: fixed; inset: 14px; z-index: 999; background: var(--panel);
+      position: fixed; inset: 10px; z-index: 999; background: var(--panel);
       border: 1px solid var(--accent); box-shadow: 0 25px 70px rgba(0,0,0,0.85);
       display: flex; flex-direction: column;
     }
@@ -149,7 +149,7 @@
       flex: 1; display: flex; flex-direction: column; overflow-y: auto;
     }
     .chart-card.expanded .tv-stage {
-      flex: 1; height: auto !important; min-height: 410px;
+      flex: 1; height: auto !important; min-height: 360px;
     }
 
     .tv-toolbar {
@@ -198,7 +198,7 @@
       padding: 12px 14px; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.45);
       font-size: 0.83rem; min-width: 270px;
     }
-    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 0.85rem; }
+    .empty-state { text-align: center; padding: 36px 16px; color: var(--muted); font-size: 0.85rem; white-space: normal; }
   </style>
 </head>
 <body>
@@ -210,7 +210,7 @@
         <span id="statusBadge" class="badge-live">Connecting...</span>
       </h1>
       <div class="subtitle">
-        Endpoint: http://localhost:8820 • Same-Day OBs & Chart • Alerts: Watchlist Stocks Only
+        Same-Day OBs & Chart • Alerts: ★ Watchlist Stocks Only (Saved in Browser)
       </div>
     </div>
 
@@ -238,7 +238,6 @@
     </div>
   </div>
 
-  <!-- WATCHLIST & ALERT TARGET BAR -->
   <div class="watchlist-bar">
     <div class="wl-left">
       <strong style="font-size:0.82rem; color:#fcd34d;">★ Alert Watchlist:</strong>
@@ -390,6 +389,8 @@
   <div id="toastBox"></div>
 
   <script>
+    const WL_STORAGE_KEY = 'nse_ob_scanner_watchlist_v1';
+
     let allOBs = [];
     let watchlist = [];
     let currentFilter = 'ALL';
@@ -405,6 +406,7 @@
     let replayStep = 74;
     let replayTotalBars = 75;
     let autoPlayTimer = null;
+    let replayRetryTimer = null;
 
     let currentCandles = [];
     let showOB = true;
@@ -417,44 +419,81 @@
     let vwapSeries = null;
     let timeToUnix = new Map();
 
-    // --- Watchlist Management ---
+    // --- Watchlist Management (Persisted in Browser localStorage + Synced to Backend) ---
+    function readLocalWatchlist() {
+      try {
+        const raw = localStorage.getItem(WL_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveLocalWatchlist(list) {
+      watchlist = Array.from(new Set(list.map(s => String(s).trim().toUpperCase().replace('.NS', '')).filter(Boolean))).sort();
+      try {
+        localStorage.setItem(WL_STORAGE_KEY, JSON.stringify(watchlist));
+      } catch (e) {}
+    }
+
     async function loadWatchlist() {
+      const localWl = readLocalWatchlist();
+      saveLocalWatchlist(localWl);
+      renderWatchlistUI();
+
       try {
         const res = await fetch('/api/watchlist', { cache: 'no-store' });
         const data = await res.json();
-        watchlist = data.watchlist || [];
+        const serverWl = Array.isArray(data.watchlist) ? data.watchlist : [];
+        const merged = Array.from(new Set([...localWl, ...serverWl])).sort();
+        saveLocalWatchlist(merged);
         renderWatchlistUI();
+
+        // Push any browser-saved symbols back to Render if Render restarted
+        for (const sym of merged) {
+          if (!serverWl.includes(sym)) {
+            fetch('/api/watchlist', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ symbol: sym })
+            }).catch(() => {});
+          }
+        }
       } catch (e) {}
     }
 
     async function addWatchlistStock(symOverride = null) {
       const input = document.getElementById('watchlistAddInput');
       const raw = symOverride || input.value;
-      const sym = raw.trim().toUpperCase().replace('.NS', '');
-      if (!sym) return;
+      const parts = raw.split(',').map(s => s.trim().toUpperCase().replace('.NS', '')).filter(Boolean);
+      if (!parts.length) return;
       if (!symOverride) input.value = '';
-      try {
-        const res = await fetch('/api/watchlist', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: sym })
-        });
-        const data = await res.json();
-        watchlist = data.watchlist || [];
-        renderWatchlistUI();
-        renderTable();
-      } catch (e) {}
+
+      saveLocalWatchlist([...watchlist, ...parts]);
+      renderWatchlistUI();
+      renderTable();
+
+      for (const sym of parts) {
+        try {
+          await fetch('/api/watchlist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ symbol: sym })
+          });
+        } catch (e) {}
+      }
     }
 
     async function removeWatchlistStock(sym) {
+      saveLocalWatchlist(watchlist.filter(s => s !== sym));
+      renderWatchlistUI();
+      renderTable();
+
       try {
-        const res = await fetch(`/api/watchlist?symbol=${encodeURIComponent(sym)}`, {
+        await fetch(`/api/watchlist?symbol=${encodeURIComponent(sym)}`, {
           method: 'DELETE'
         });
-        const data = await res.json();
-        watchlist = data.watchlist || [];
-        renderWatchlistUI();
-        renderTable();
       } catch (e) {}
     }
 
@@ -785,7 +824,7 @@
         processIncomingOBs(data.active_obs || []);
       } catch (err) {
         const badge = document.getElementById('statusBadge');
-        badge.textContent = 'BACKEND OFFLINE';
+        badge.textContent = 'WAKING SERVER...';
         badge.className = 'badge-live badge-off';
       }
     }
@@ -794,9 +833,13 @@
       mode = 'REPLAY';
       seenIds.clear();
       initialLoadDone = false;
+      if (replayRetryTimer) {
+        clearTimeout(replayRetryTimer);
+        replayRetryTimer = null;
+      }
       document.getElementById('obTableBody').innerHTML =
         `<tr><td colspan="8" class="empty-state">Loading same-day 5m F&O session...</td></tr>`;
-      await loadReplayBar(999); // Defaults to latest candle of the selected day
+      await loadReplayBar(999);
     }
 
     async function onDateChange() {
@@ -827,8 +870,17 @@
         const dateParam = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
         const res = await fetch(`/api/replay?step=${step}${dateParam}`, { cache: 'no-store' });
         const data = await res.json();
+
+        if (res.status === 202 || data.loading) {
+          document.getElementById('obTableBody').innerHTML =
+            `<tr><td colspan="8" class="empty-state">${data.message || 'Warming 5m NSE F&O candle cache (~10s)...'}</td></tr>`;
+          replayRetryTimer = setTimeout(() => loadReplayBar(step), 3000);
+          return;
+        }
+
         if (data.error) {
-          alert(data.error);
+          document.getElementById('obTableBody').innerHTML =
+            `<tr><td colspan="8" class="empty-state">${data.error}</td></tr>`;
           return;
         }
 
@@ -860,9 +912,9 @@
 
         processIncomingOBs(data.active_obs || []);
       } catch (err) {
-        const badge = document.getElementById('statusBadge');
-        badge.textContent = 'BACKEND OFFLINE';
-        badge.className = 'badge-live badge-off';
+        document.getElementById('obTableBody').innerHTML =
+          `<tr><td colspan="8" class="empty-state">Server waking up on Render, retrying in 3s...</td></tr>`;
+        replayRetryTimer = setTimeout(() => loadReplayBar(step), 3000);
       }
     }
 
@@ -886,6 +938,10 @@
 
     function switchToLive() {
       if (autoPlayTimer) toggleAutoPlay();
+      if (replayRetryTimer) {
+        clearTimeout(replayRetryTimer);
+        replayRetryTimer = null;
+      }
       mode = 'LIVE';
       selectedDate = '';
       seenIds.clear();
@@ -896,7 +952,6 @@
     function processIncomingOBs(obs) {
       allOBs = obs;
 
-      // Trigger sound + toast ONLY for stocks in user's Watchlist
       obs.forEach(ob => {
         if (!watchlist.includes(ob.symbol)) return;
         const alertKey = `${ob.id}_${ob.status}`;
@@ -962,7 +1017,7 @@
           ? `No same-day 5m Order Blocks active yet for your ★ Watchlist stocks.`
           : searchQuery
             ? `No same-day 5m Order Block found matching "<b>${searchQuery}</b>".`
-            : `No same-day 5m Order Blocks active at this candle. Click <b>Step +5m ▶</b> to advance.`;
+            : `No same-day 5m Order Blocks active at this candle. Click <b>▶ Load Session</b> or <b>Step +5m ▶</b>.`;
         tbody.innerHTML = `<tr><td colspan="8" class="empty-state">${msg}</td></tr>`;
         return filtered;
       }
@@ -1013,7 +1068,6 @@
       typeTag.textContent = `${ob.type} (${ob.eventType})`;
       typeTag.className = 'tag ' + (isBull ? 'tag-bull' : 'tag-bear');
 
-      // Same-Day Order Blocks with Created Time
       const zones = (ob.allZones && ob.allZones.length) ? ob.allZones : [ob];
       document.getElementById('panelOBList').innerHTML = zones.slice().reverse().map(z => {
         const isB = z.type === 'BULLISH';
@@ -1025,7 +1079,6 @@
         </div>`;
       }).join('');
 
-      // Same-Day FVGs & Liquidity
       const nearFVGs = (ob.nearestFvgs && ob.nearestFvgs.length) ? ob.nearestFvgs : [];
       const liq = ob.liquidity || {};
       const fvgHtml = nearFVGs.length
@@ -1045,7 +1098,6 @@
         </div>
       `;
 
-      // Text log of each Order Block created time
       const lines = zones.map((z, idx) =>
         `${idx + 1}. [${targetDay}] ${z.symbol} ${z.type} OB | Zone: ₹${z.zoneLow.toFixed(2)}–₹${z.zoneHigh.toFixed(2)} | OB Created: ${z.createdTime} IST | ${z.eventType} Break: ${z.formedTime} IST | ${z.tested ? 'Tested' : 'Untested'}`
       );
